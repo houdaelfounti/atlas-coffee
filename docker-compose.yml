@@ -1,0 +1,67 @@
+services:
+  # Shared relational database for service-user (wallet + coupons, read/written by
+  # both service-user instances 8071 and 8072).
+  mysql:
+    image: mysql:8.0
+    container_name: atlas-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      TZ: Asia/Shanghai
+    ports:
+      # Host 3306 is used by another project, so publish on 3307.
+      - "3307:3306"
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - atlas-mysql-data:/var/lib/mysql
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-proot"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # Cache for the menu (service-menu).
+  redis:
+    image: redis:7-alpine
+    container_name: atlas-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - atlas-redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # Registry + configuration center (Spring Cloud Alibaba).
+  nacos:
+    image: nacos/nacos-server:v2.3.2
+    container_name: atlas-nacos
+    # nacos/nacos-server ships amd64 only; run under emulation on Apple Silicon.
+    platform: linux/amd64
+    environment:
+      MODE: standalone
+      NACOS_AUTH_ENABLE: "false"
+      JVM_XMS: 256m
+      JVM_XMX: 512m
+      JVM_XMN: 128m
+    ports:
+      - "8848:8848"   # HTTP console / OpenAPI
+      - "9848:9848"   # gRPC (client, = 8848 + 1000)
+      - "9849:9849"   # gRPC (server, = 8848 + 1001)
+    volumes:
+      - atlas-nacos-data:/home/nacos/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8848/nacos/v1/console/health/readiness"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 40s
+
+volumes:
+  atlas-mysql-data:
+  atlas-redis-data:
+  atlas-nacos-data:
