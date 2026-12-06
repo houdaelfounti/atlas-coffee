@@ -1,0 +1,199 @@
+# Demo recording script
+
+Target length about 7 minutes (the brief allows 5 to 8). Everything shown is the real system; the
+only helper is `scripts/demo.mjs`, which calls the same gateway API as the front end.
+"Say" lines are suggestions; keep them short and let the screen do the work.
+
+## Before recording
+
+Do this about 15 minutes before, then do one dry run and reset again.
+
+1. **Infrastructure:** `docker compose up -d`, then `docker compose ps`: mysql, redis and nacos are `healthy`, sentinel is up.
+2. **Nacos config:** in the Nacos console, `service-order.yaml` has the hours you want to start with
+   (08 to 22 in the daytime; 0 to 24 if you record after 22:00 Shanghai time). If it is missing, run `nacos/publish.sh`.
+3. **Fresh start of the services**, so the in-memory menu has Latte M stock 3 and no old orders:
+   service-user (8071), a **second service-user on 8072**, service-menu, service-order, api-gateway.
+   Start service-order **without** any `--atlas.store.*` arguments, or the Nacos change in scene 8 does nothing.
+4. **Reset the shared data:**
+   ```bash
+   docker exec atlas-redis redis-cli flushall
+   docker exec -i atlas-mysql mysql -uroot -proot atlas_user < db/init/03-atlas-user-seed.sql
+   ```
+   The seed script resets wallets (alice 200) and coupons (WELCOME10 unused).
+5. **Front end:** `cd atlas-web && npm run dev`.
+6. **Windows to have open:**
+   - Browser window A at http://localhost:5173: the customer (alice). Logged out.
+   - A **private window** (or another browser) B at http://localhost:5173: the barista. The login
+     is kept per browser profile, so the barista cannot share alice's window.
+   - Nacos console: Service Management > Service List. A second tab with `service-order.yaml` open in Edit.
+   - Sentinel Dashboard (`sentinel` / `sentinel`): service-order > Real-time Monitoring.
+   - IDE run windows (or terminals) with the **service-order** and **service-menu** logs visible.
+   - A terminal at the repository root for `node scripts/demo.mjs ...`.
+7. Bigger fonts in the terminal and the browser, notifications off. Record with Cmd+Shift+5 (macOS).
+
+## Scenes
+
+| # | Time | Scene | Governance effect |
+|---|---|---|---|
+| 1 | 0:00 | Architecture | |
+| 2 | 0:20 | Registry | Nacos discovery |
+| 3 | 0:45 | Ordering flow in the browser | Gateway, cross-service order |
+| 4 | 2:45 | Gateway security | JWT, hidden internal endpoints |
+| 5 | 3:05 | Load balancing | LoadBalancer + Feign |
+| 6 | 3:30 | Concurrency | Atomic stock |
+| 7 | 4:00 | Cache | Redis |
+| 8 | 4:30 | Flow control | Sentinel flow rule |
+| 9 | 5:15 | Circuit breaker and fallback | Sentinel degrade rule |
+| 10 | 6:15 | Live configuration | Nacos Config |
+| 11 | 7:00 | Wrap-up | |
+
+### 1. Architecture (20 s)
+
+Show the architecture diagram (README or a slide).
+
+> Say: "Atlas Coffee is a mobile ordering system: a Vue front end, an API gateway, and three
+> services for users, menu and orders, on Spring Cloud Alibaba with Nacos, Sentinel and Redis."
+
+### 2. Registry (25 s)
+
+Nacos console > Service List: `api-gateway`, `service-menu`, `service-order`, `service-user`.
+Open service-user's details: **two instances, 8071 and 8072**.
+
+> Say: "Every service registers in Nacos by name. Services find each other here, never by address."
+
+### 3. Ordering flow (2 min)
+
+Window A:
+
+1. Log in as **alice** (demo chip). Point at the open/closed badge, the wallet ¥200,
+   "Only 3 left" on Latte, Cold Brew **sold out**, Caramel Macchiato **not on sale**.
+2. Add **Latte M × 2** and **Americano M × 1**. Open the coupon list: OLD5 is expired and BIG30 needs
+   ¥200, so only **WELCOME10** can be picked. Total ¥68.
+3. **Place order.** The order page is one aggregated answer from three services: items and prices
+   from the menu, the coupon from the user service, the order itself. Point at the 10-minute pay countdown.
+
+   > Say: "One click crossed three services: user status, server-side prices, coupon check, an atomic
+   > stock deduction and the coupon use. If any step fails, the earlier ones are undone in reverse order."
+
+4. **Pay ¥68.** Wallet chip 200 → **132**, the **pickup code** appears.
+
+Window B:
+
+5. Log in as **barista**. The order is in "To prepare", **without** the pickup code.
+6. **Start preparing.** Switch to window A: within 4 s the tracker moves to Preparing (polling).
+7. **Mark ready.** Type a wrong code (1111): "Wrong pickup code". Type alice's code: handed over.
+   Window A shows **Picked up**.
+
+Optional (15 s): log in as **charlie** in window A and order anything: "This account is frozen".
+
+### 4. Gateway security (20 s)
+
+```bash
+curl -i http://localhost:9000/api/order/my                # 401: no token
+curl -i -X POST http://localhost:9000/api/menu/stock/deduct  # 404: internal endpoints have no route (with a token too)
+```
+
+> Say: "The gateway is the only door. It checks the JWT, replaces any identity headers the client
+> sends, and does not expose internal endpoints at all."
+
+### 5. Load balancing (25 s)
+
+```bash
+node scripts/demo.mjs lb
+```
+
+service-user's port alternates **8071 / 8072**. The service-order log shows `LB demo: service-order 8091 -> service-user ...`.
+
+### 6. Concurrency (30 s)
+
+```bash
+node scripts/demo.mjs race
+```
+
+After scene 3 only **1** Latte M is left, so 5 simultaneous customers give **1 created, 4 sold out**,
+stock 0, three PASS lines; the test orders are cancelled and the cup comes back.
+
+> Say: "Stock is changed by one conditional UPDATE, so the database decides who gets the last cup.
+> A unit test proves the same with 20 buyers for 3 cups."
+
+### 7. Cache (30 s)
+
+```bash
+node scripts/demo.mjs cache
+```
+
+The service-menu log shows **one** `Cache miss: loading drink 1` line for two reads, and the script
+shows the Redis key with its 600 s TTL.
+
+> Say: "The menu is cached in Redis for 10 minutes and cleared on every stock change, so customers
+> never see stale stock for long."
+
+### 8. Flow control (45 s)
+
+Put the Sentinel Dashboard's real-time monitoring for service-order next to the terminal.
+
+```bash
+node scripts/demo.mjs burst 15
+```
+
+Several answers are **"busy (Sentinel flow rule)"**. Refresh the dashboard: `placeOrder` shows
+passed and **blocked** QPS. The service-order log shows `placeOrder blocked by Sentinel flow rule`.
+
+> Say: "Above 5 orders per second the store answers 'busy' instead of slowing everyone down."
+
+**Wait at least 10 seconds** before the next scene (keep talking over the dashboard): the breaker
+counts the last 10 seconds, and the successful burst orders would keep the error ratio too low.
+
+### 9. Circuit breaker and fallback (1 min)
+
+1. Stop **service-menu** (IDE stop button).
+2. Run:
+   ```bash
+   node scripts/demo.mjs breaker
+   ```
+   #1 to #3: **menu unavailable (fallback)**, then **circuit open (fallback, call skipped)**.
+   The service-order log shows `circuit breaker OPEN, call skipped`.
+   Optionally place an order in window A: the red toast says the menu service is unavailable.
+3. Start service-menu again, wait about 10 s, run `node scripts/demo.mjs breaker 1`: **created**.
+
+> Say: "When the menu service is down, orders fail fast with a clear message. Nothing was deducted,
+> no coupon was used, and after 10 seconds the breaker lets a test call through and closes again."
+
+### 10. Live configuration (45 s)
+
+1. `node scripts/demo.mjs store`: shows the current hours and **OPEN now**.
+2. Nacos console, `service-order.yaml` > Edit: change `close-hour` so that now is outside the hours
+   (for example `close-hour: 9` in the daytime, or `open-hour: 23` late in the evening). **Publish**.
+3. The service-order log shows `Refresh keys changed: [atlas.store.close-hour]` and
+   `Store hours changed from Nacos Config: ...`.
+4. Run `store` again: **CLOSED now**. In window A, **without reloading**, place an order: the server
+   answers "The store is closed". Now reload: the badge says Closed and the order button is disabled.
+5. Change it back and Publish.
+
+> Say: "Opening hours and the order rate limit live in Nacos and apply without a restart."
+
+### 11. Wrap-up (20 s)
+
+> Say: "We saw the registry, the gateway, load balancing, flow control, circuit breaking with
+> fallbacks, caching and live configuration, around a real order flow with twelve business rules.
+> The main limitation is that there is no distributed transaction manager; in production this would be
+> Seata or a message queue."
+
+## After recording
+
+```bash
+docker exec -i atlas-mysql mysql -uroot -proot atlas_user < db/init/03-atlas-user-seed.sql
+docker exec atlas-redis redis-cli flushall
+```
+
+Restart service-menu and service-order for a fresh menu and empty order list, and check the hours in Nacos.
+
+## If something goes wrong
+
+| Problem | Fix |
+|---|---|
+| Every order says "The store is closed" | Hours in Nacos (step 2), or service-order was started with `--atlas.store.*` arguments |
+| Menu shows old stock after a restart | `docker exec atlas-redis redis-cli flushall` |
+| `lb` shows one port only | The second service-user is not running, or it started less than 5 s ago |
+| Breaker never says "circuit open" | Successful orders in the last 10 s: wait 10 s and run it again |
+| service-order is missing in the Sentinel Dashboard, or shows no metrics | Restart service-order with `SENTINEL_CLIENT_IP=192.168.65.254` (README troubleshooting) |

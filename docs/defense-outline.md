@@ -1,0 +1,166 @@
+# Defense outline
+
+Twelve slides for about 10 minutes, then questions. One idea per slide; diagrams come from the README
+(Mermaid renders on GitHub, or redraw them). Numbers below were measured on this project; re-check
+any you change.
+
+## Slides
+
+### 1. Title
+
+Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibaba. Name, course, date.
+
+### 2. Problem and scope
+
+- Luckin-style ordering: browse, order with a coupon, pay from a wallet, pick up with a code.
+- Two roles: customer and barista.
+- The brief asked for more than CRUD: one request crosses services, checks rules, changes state and
+  returns an aggregated object. Here that is `POST /order/place`.
+- By the numbers: 4 services + gateway + Vue front end, 12 business rules, 19 acceptance tests,
+  7 governance capabilities, about 2,400 lines of Java and 1,100 of Vue.
+
+### 3. Architecture and service split
+
+- Diagram: front end → gateway → user / menu / order; Nacos, Sentinel, Redis, MySQL, H2.
+- Split by business capability and data ownership:
+  - service-user owns accounts, wallets and coupons.
+  - service-menu owns drinks, prices and stock.
+  - service-order orchestrates and owns orders.
+- Rules: no code dependencies between services, each owns its tables, only DTOs cross boundaries,
+  calls by service name.
+
+### 4. The core flow: placing an order
+
+- Sequence diagram from the README.
+- Rule checks along the way: store open, user not frozen, server-side prices, coupon, atomic stock.
+- The answer aggregates three services: order + items, user summary, coupon summary.
+- On failure after the stock deduction: undo in reverse order (coupon, then stock).
+
+### 5. Business rules and the order lifecycle
+
+- BR table, condensed to the six that matter most: BR-02, BR-04, BR-05, BR-07, BR-11, BR-12.
+- State diagram: CREATED → PAID → PREPARING → READY → PICKED_UP; CREATED → CANCELLED.
+- Every transition is one conditional update (`WHERE status = 'CREATED'`): a double click, a
+  second barista or the timeout job can never apply it twice.
+
+### 6. Consistency and concurrency
+
+- Stock, wallet and coupon changes are one conditional SQL UPDATE, never read-modify-write.
+- Evidence:
+  - `StockConcurrencyTest`: 20 parallel buyers for 3 cups → exactly 3 succeed, stock 0.
+  - The same test against a read-modify-write version: all 20 "succeed" for 3 cups (oversold). Show both results side by side.
+  - End-to-end: 5 simultaneous orders on 3 cups → 3 created, 2 sold out.
+- Compensation is idempotent (BR-12): 5 parallel cancels of one order restore stock once.
+  A payment that loses a race with the timeout is refunded.
+- Honest limit: no distributed transaction manager (see slide 12).
+
+### 7. Gateway and security
+
+- Single entry point on 9000; only public routes exist, internal endpoints are 404 from outside.
+- JWT checked at the gateway; it removes any `X-User-*` headers the client sent, then adds its own,
+  so nobody can impersonate another user.
+- BCrypt passwords; JWT key from the `JWT_SECRET` environment variable, never in git.
+- CORS limited to the front end's origin; preflight passes before the auth check.
+
+### 8. Registry, configuration, load balancing
+
+- Nacos registry: services find each other by name.
+- Nacos Config: opening hours and the order rate limit change live. Demo: closing the store takes
+  effect in about a second, with a log line, no restart.
+- LoadBalancer: two service-user instances, calls alternate between 8071 and 8072.
+
+### 9. Flow control and circuit breaking
+
+- Flow rule on `placeOrder` (5 QPS): 10 parallel orders at QPS 2 → 3 passed, 7 "The store is busy".
+- Circuit breaker on the menu-price and user-lookup Feign calls: error ratio above 50 % of at least 3 calls in 10 s → open for 10 s.
+  Demo: service-menu stopped → 3 failures, then "circuit open" without calling it; recovers after restart.
+- Fallback factories turn every failure into a clear 503 message.
+- Never on compensation calls: a restore must always be attempted.
+- Sentinel Dashboard shows passed and blocked QPS.
+
+### 10. Caching
+
+- Menu cached in Redis (TTL 10 min); every stock change clears it.
+- Evidence: one "Cache miss" log line for two reads, the Redis key with its TTL.
+- Trade-off: clearing the whole cache on each order is simple and correct, but busy hours mean more misses.
+
+### 11. Front end
+
+- Screenshots: menu with cart and coupon, order detail with pickup code, barista queue.
+- Talks only to the gateway; 401 → back to login, 429 → "store is busy" warning, 503 → clear error.
+- Polling: the customer sees the barista's progress without reloading.
+
+### 12. Results, limitations, next steps
+
+- Acceptance tests: AC-1 to AC-18 verified; AC-19 (clean machine + README) by the README walkthrough.
+- Limitations:
+  - No distributed transactions.
+  - In-memory H2 for menu and orders, so single instances.
+  - Sentinel rules edited in the dashboard are not persisted.
+  - The barista queue API still returns the pickup code.
+- Next steps:
+  - Seata or MQ with an outbox.
+  - MySQL for every service.
+  - `sentinel-datasource-nacos` for persistent rules.
+  - A recommendation service ("order again", popular drinks).
+
+## Questions to expect
+
+**Why these service boundaries? Why are coupons in service-user?**
+Coupons belong to the customer's account, like the wallet, and are checked together with the user.
+Keeping them in one service avoids an extra network hop and a second database. A marketing service
+could take them over if promotions grew.
+
+**What happens if service-order crashes right after deducting stock?**
+The deduction stays and nothing undoes it: the compensation lives in the crashed request. This is the
+known limitation. Fixes: Seata (AT or TCC), a reliable message with an outbox, or a reconciliation job
+that compares stock movements with orders.
+
+**How do you prevent overselling? Why not a Redis lock?**
+The deduction is one statement, `UPDATE ... SET stock = stock - n WHERE id = ? AND stock >= n`. The
+database row lock makes it atomic, and 0 updated rows means sold out. A distributed lock is only needed
+when a critical section has several steps; here there is one. The unit test shows 20 buyers for 3 cups
+sell exactly 3, and the read-modify-write version oversells.
+
+**Can someone skip the gateway and call a service directly?**
+In this local setup the service ports are reachable, and the services trust the `X-User-*` headers. In
+production the services would sit on a private network reachable only from the gateway (or use mTLS or a
+signed internal token). The gateway already strips client-sent identity headers.
+
+**Why rate-limit `placeOrder` and not the gateway?**
+Placing an order is the expensive path (three to five remote calls and several writes); reads are cheap and cached. The
+gateway could also limit per route or per user with Sentinel's gateway adapter.
+
+**Why these breaker thresholds, and why not on every call?**
+Three calls and 10 seconds make the effect visible in a demo; production values come from traffic and
+latency targets. The breaker covers the calls an order needs first (prices, user lookup). Compensation
+calls (restore stock, restore coupon, refund) are never broken, because skipping them would lose data.
+
+**What if Nacos goes down?**
+Clients keep their last instance list, so running services keep calling each other. New instances cannot
+register and config changes stop. Production runs a Nacos cluster.
+
+**Why clear the whole menu cache on each order?**
+The drink list contains stock, so any deduction changes it. Clearing everything is simple and correct.
+At scale, stock would move out of the cached menu, or be updated in place.
+
+**How do you log a user out or revoke a JWT?**
+The front end drops the token. The token itself stays valid until it expires (24 h), because JWTs are
+stateless. Production: short-lived access tokens with refresh tokens, or a denylist in Redis.
+
+**Is the timeout job safe against a payment at the same moment?**
+Yes. Both use a conditional update from CREATED. If payment wins, the cancel updates 0 rows and restores
+nothing. If the cancel wins, the payment is rejected, and if the wallet was already charged it is refunded.
+
+**Could service-order run as two instances?**
+Not with its private H2: each instance would see different orders. With a shared MySQL it could. The
+timeout job would then run on both, which stays correct thanks to the conditional update, but a job lock
+(ShedLock, XXL-JOB) would avoid duplicate work.
+
+**Why OpenFeign instead of RestTemplate or WebClient?**
+Declarative clients that read like the provider's controller, with built-in LoadBalancer integration and
+Sentinel fallbacks. The order flow is sequential, so blocking calls are fine.
+
+**Why does the barista queue API include the pickup code?**
+It is the same order view the customer gets. The UI never shows it, but the API should use a separate
+barista view without the code. Known and listed.
