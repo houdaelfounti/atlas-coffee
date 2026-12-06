@@ -86,7 +86,7 @@ public class OrderLifecycleServiceImpl implements OrderLifecycleService {
     public OrderVO cancel(String orderNo, Long userId) {
         Order order = loadOwned(orderNo, userId);
         if (!cancelAndRestore(order, "cancelled by the customer")) {
-            throw new BizException(ResultCode.ORDER_STATUS_INVALID, "Only unpaid orders can be cancelled");
+            throw new BizException(ResultCode.ORDER_STATUS_INVALID, "Only unpaid orders can be cancelled (order is " + order.getStatus() + ")");
         }
         return assembler.toVO(find(orderNo));
     }
@@ -132,7 +132,7 @@ public class OrderLifecycleServiceImpl implements OrderLifecycleService {
             throw new BizException(ResultCode.NOT_FOUND, "Order not found");
         }
         if (!READY.name().equals(order.getStatus())) {
-            throw new BizException(ResultCode.ORDER_STATUS_INVALID, "Order is " + order.getStatus() + ", not READY");
+            throw new BizException(ResultCode.ORDER_STATUS_INVALID, "Order is " + order.getStatus() + ", expected READY");
         }
         if (!code.equals(order.getPickupCode())) {
             log.warn("Order {}: wrong pickup code entered", orderNo);

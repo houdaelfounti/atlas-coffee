@@ -1,6 +1,8 @@
 package com.atlas.order.service.support;
 
 import com.atlas.common.dto.OrderItemRequest;
+import com.atlas.common.enums.OrderStatus;
+import com.atlas.order.config.OrderProperties;
 import com.atlas.order.entity.Order;
 import com.atlas.order.entity.OrderItem;
 import com.atlas.order.mapper.OrderItemMapper;
@@ -10,6 +12,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -20,6 +23,7 @@ import java.util.stream.Collectors;
 public class OrderAssembler {
 
     private final OrderItemMapper orderItemMapper;
+    private final OrderProperties orderProperties;
 
     public List<OrderItem> items(Order order) {
         return orderItemMapper.selectList(new LambdaQueryWrapper<OrderItem>()
@@ -63,6 +67,13 @@ public class OrderAssembler {
                 .toList();
         return new OrderVO(o.getOrderNo(), o.getUserId(), o.getStatus(),
                 o.getTotalAmount(), o.getDiscountAmount(), o.getPayAmount(),
-                o.getCouponId(), o.getPickupCode(), o.getCreateTime(), o.getPayTime(), itemVOs);
+                o.getCouponId(), o.getPickupCode(), o.getCreateTime(), o.getPayTime(), payDeadline(o), itemVOs);
+    }
+
+    private LocalDateTime payDeadline(Order o) {
+        if (!OrderStatus.CREATED.name().equals(o.getStatus()) || o.getCreateTime() == null) {
+            return null;
+        }
+        return o.getCreateTime().plusMinutes(orderProperties.getTimeoutMinutes());
     }
 }
