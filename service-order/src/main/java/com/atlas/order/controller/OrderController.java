@@ -1,10 +1,9 @@
 package com.atlas.order.controller;
 
 import com.atlas.common.constant.AuthHeaders;
-import com.atlas.common.exception.BizException;
 import com.atlas.common.result.Result;
-import com.atlas.common.result.ResultCode;
 import com.atlas.order.dto.PlaceOrderRequest;
+import com.atlas.order.service.OrderLifecycleService;
 import com.atlas.order.service.OrderService;
 import com.atlas.order.vo.OrderVO;
 import com.atlas.order.vo.PlaceOrderVO;
@@ -25,6 +24,7 @@ import java.util.List;
 public class OrderController {
 
     private final OrderService orderService;
+    private final OrderLifecycleService lifecycleService;
 
     @Value("${server.port}")
     private int port;
@@ -32,12 +32,24 @@ public class OrderController {
     @PostMapping("/place")
     public Result<PlaceOrderVO> place(@RequestHeader(value = AuthHeaders.USER_ID, required = false) Long userId,
                                       @Valid @RequestBody PlaceOrderRequest request) {
-        return Result.ok(orderService.place(requireUser(userId), request));
+        return Result.ok(orderService.place(Caller.requireUser(userId), request));
     }
 
     @GetMapping("/my")
     public Result<List<OrderVO>> my(@RequestHeader(value = AuthHeaders.USER_ID, required = false) Long userId) {
-        return Result.ok(orderService.listMine(requireUser(userId)));
+        return Result.ok(orderService.listMine(Caller.requireUser(userId)));
+    }
+
+    @PostMapping("/pay/{orderNo}")
+    public Result<OrderVO> pay(@PathVariable String orderNo,
+                               @RequestHeader(value = AuthHeaders.USER_ID, required = false) Long userId) {
+        return Result.ok(lifecycleService.pay(orderNo, Caller.requireUser(userId)));
+    }
+
+    @PostMapping("/cancel/{orderNo}")
+    public Result<OrderVO> cancel(@PathVariable String orderNo,
+                                  @RequestHeader(value = AuthHeaders.USER_ID, required = false) Long userId) {
+        return Result.ok(lifecycleService.cancel(orderNo, Caller.requireUser(userId)));
     }
 
     /** Liveness probe: tells which instance answered. */
@@ -50,13 +62,6 @@ public class OrderController {
     public Result<OrderVO> detail(@PathVariable String orderNo,
                                   @RequestHeader(value = AuthHeaders.USER_ID, required = false) Long userId,
                                   @RequestHeader(value = AuthHeaders.USER_ROLE, required = false) String role) {
-        return Result.ok(orderService.getDetail(orderNo, requireUser(userId), role));
-    }
-
-    private static Long requireUser(Long userId) {
-        if (userId == null) {
-            throw new BizException(ResultCode.UNAUTHORIZED);
-        }
-        return userId;
+        return Result.ok(orderService.getDetail(orderNo, Caller.requireUser(userId), role));
     }
 }

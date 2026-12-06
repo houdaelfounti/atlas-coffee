@@ -19,6 +19,9 @@ CREATE TABLE IF NOT EXISTS t_order (
 );
 CREATE INDEX IF NOT EXISTS idx_order_user ON t_order (user_id);
 CREATE INDEX IF NOT EXISTS idx_order_status ON t_order (status);
+-- BR-11: a pickup code is unique among active orders. Only PAID/PREPARING/READY orders hold one
+-- (it is cleared at pickup), and NULLs don't collide, so the database itself enforces uniqueness.
+CREATE UNIQUE INDEX IF NOT EXISTS uk_order_pickup_code ON t_order (pickup_code);
 
 CREATE TABLE IF NOT EXISTS t_order_item (
     id         BIGINT AUTO_INCREMENT PRIMARY KEY,

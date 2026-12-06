@@ -19,7 +19,7 @@ import com.atlas.order.entity.OrderItem;
 import com.atlas.order.mapper.OrderItemMapper;
 import com.atlas.order.mapper.OrderMapper;
 import com.atlas.order.service.OrderService;
-import com.atlas.order.vo.OrderItemVO;
+import com.atlas.order.service.support.OrderAssembler;
 import com.atlas.order.vo.OrderVO;
 import com.atlas.order.vo.PlaceOrderVO;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -58,6 +58,7 @@ public class OrderServiceImpl implements OrderService {
     private final StoreProperties storeProperties;
     private final OrderProperties orderProperties;
     private final TransactionTemplate transactionTemplate;
+    private final OrderAssembler assembler;
 
     /**
      * Core flow (CLAUDE.md 8.3). Checks run first and change nothing; side effects come last
@@ -120,7 +121,7 @@ public class OrderServiceImpl implements OrderService {
                     order.getOrderNo(), userId, subtotal, discount, payAmount);
 
             return new PlaceOrderVO(
-                    toVO(order, items),
+                    assembler.toVO(order, items),
                     new PlaceOrderVO.UserSummary(user.getId(), user.getUsername(), user.getWalletBalance()),
                     coupon == null ? null
                             : new PlaceOrderVO.CouponSummary(coupon.getId(), coupon.getCode(), discount));
@@ -132,20 +133,9 @@ public class OrderServiceImpl implements OrderService {
 
     @Override
     public List<OrderVO> listMine(Long userId) {
-        List<Order> orders = orderMapper.selectList(new LambdaQueryWrapper<Order>()
+        return assembler.toVOs(orderMapper.selectList(new LambdaQueryWrapper<Order>()
                 .eq(Order::getUserId, userId)
-                .orderByDesc(Order::getId));
-        if (orders.isEmpty()) {
-            return List.of();
-        }
-        List<Long> ids = orders.stream().map(Order::getId).toList();
-        Map<Long, List<OrderItem>> itemsByOrder = orderItemMapper.selectList(new LambdaQueryWrapper<OrderItem>()
-                        .in(OrderItem::getOrderId, ids))
-                .stream()
-                .collect(Collectors.groupingBy(OrderItem::getOrderId));
-        return orders.stream()
-                .map(o -> toVO(o, itemsByOrder.getOrDefault(o.getId(), List.of())))
-                .toList();
+                .orderByDesc(Order::getId)));
     }
 
     @Override
@@ -155,9 +145,7 @@ public class OrderServiceImpl implements OrderService {
         if (order == null || (!order.getUserId().equals(userId) && !ROLE_BARISTA.equals(role))) {
             throw new BizException(ResultCode.NOT_FOUND, "Order not found");
         }
-        List<OrderItem> items = orderItemMapper.selectList(new LambdaQueryWrapper<OrderItem>()
-                .eq(OrderItem::getOrderId, order.getId()));
-        return toVO(order, items);
+        return assembler.toVO(order);
     }
 
     // ---------------------------------------------------------------- rules
@@ -258,15 +246,5 @@ public class OrderServiceImpl implements OrderService {
         item.setQuantity(p.getQuantity());
         item.setSubTotal(p.getLineTotal());
         return item;
-    }
-
-    private OrderVO toVO(Order o, List<OrderItem> items) {
-        List<OrderItemVO> itemVOs = items.stream()
-                .map(i -> new OrderItemVO(i.getDrinkId(), i.getDrinkName(), i.getSize(),
-                        i.getPrice(), i.getQuantity(), i.getSubTotal()))
-                .toList();
-        return new OrderVO(o.getOrderNo(), o.getUserId(), o.getStatus(),
-                o.getTotalAmount(), o.getDiscountAmount(), o.getPayAmount(),
-                o.getCouponId(), o.getPickupCode(), o.getCreateTime(), o.getPayTime(), itemVOs);
     }
 }

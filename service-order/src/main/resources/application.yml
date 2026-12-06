@@ -48,6 +48,8 @@ atlas:
   order:
     # Minutes before an unpaid (CREATED) order is automatically cancelled.
     timeout-minutes: 10
+    # How often the timeout job looks for expired unpaid orders.
+    timeout-scan-interval-ms: 30000
     pickup-code-length: 4
     # BR-03
     max-cups-per-line: 10
