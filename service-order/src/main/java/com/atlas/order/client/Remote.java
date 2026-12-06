@@ -11,7 +11,9 @@ import java.util.function.Supplier;
 /**
  * Unwraps a remote {@link Result}. Downstream services answer HTTP 200 with a business code in the
  * body, so a non-success code is re-thrown as the same BizException the caller would have seen.
- * Transport failures (service down, no instance in Nacos, timeout, non-2xx) become SERVICE_UNAVAILABLE.
+ * Transport failures (service down, no instance in Nacos, timeout, non-2xx) and an open circuit breaker
+ * normally reach this class as a SERVICE_UNAVAILABLE result from the Feign fallback (client/fallback);
+ * the FeignException branch is a safety net for calls made without Sentinel's Feign support.
  */
 @Slf4j
 public final class Remote {

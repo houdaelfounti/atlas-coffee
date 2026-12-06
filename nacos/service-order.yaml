@@ -1,0 +1,14 @@
+# Nacos Config for service-order (dataId service-order.yaml, group DEFAULT_GROUP).
+# Publish with nacos/publish.sh, then edit it live in the Nacos console
+# (http://localhost:8848/nacos > Configuration Management > Configurations > service-order.yaml > Edit > Publish).
+# service-order applies a change within about a second, without a restart, and logs it:
+#   "Refresh keys changed: [...]", "Store hours changed from Nacos Config: ...", "Sentinel rules reloaded ...".
+# Values here override service-order's application.yml; command-line arguments override both.
+atlas:
+  store:
+    # Orders are accepted from open-hour (inclusive) to close-hour (exclusive), Asia/Shanghai time (BR-01).
+    open-hour: 8
+    close-hour: 22
+  sentinel:
+    # Order placements allowed per second before "The store is busy" (Sentinel flow rule "placeOrder").
+    place-order-qps: 5

@@ -1,5 +1,7 @@
 package com.atlas.order.service.impl;
 
+import com.alibaba.csp.sentinel.annotation.SentinelResource;
+import com.alibaba.csp.sentinel.slots.block.BlockException;
 import com.atlas.common.dto.CouponDTO;
 import com.atlas.common.dto.OrderItemRequest;
 import com.atlas.common.dto.PricedItem;
@@ -12,7 +14,7 @@ import com.atlas.order.client.MenuClient;
 import com.atlas.order.client.Remote;
 import com.atlas.order.client.UserClient;
 import com.atlas.order.config.OrderProperties;
-import com.atlas.order.config.StoreProperties;
+import com.atlas.order.config.SentinelRules;
 import com.atlas.order.dto.PlaceOrderRequest;
 import com.atlas.order.entity.Order;
 import com.atlas.order.entity.OrderItem;
@@ -20,6 +22,7 @@ import com.atlas.order.mapper.OrderItemMapper;
 import com.atlas.order.mapper.OrderMapper;
 import com.atlas.order.service.OrderService;
 import com.atlas.order.service.support.OrderAssembler;
+import com.atlas.order.service.support.StoreClock;
 import com.atlas.order.vo.OrderVO;
 import com.atlas.order.vo.PlaceOrderVO;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -32,8 +35,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
-import java.time.LocalTime;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -55,7 +56,7 @@ public class OrderServiceImpl implements OrderService {
     private final UserClient userClient;
     private final CouponClient couponClient;
     private final MenuClient menuClient;
-    private final StoreProperties storeProperties;
+    private final StoreClock storeClock;
     private final OrderProperties orderProperties;
     private final TransactionTemplate transactionTemplate;
     private final OrderAssembler assembler;
@@ -64,13 +65,17 @@ public class OrderServiceImpl implements OrderService {
      * Core flow (CLAUDE.md 8.3). Checks run first and change nothing; side effects come last
      * (stock, then coupon, then the local insert) and are undone in reverse order if a later step fails.
      * No distributed transaction: a crash between a deduction and its compensation is a known limitation.
+     * Guarded by a Sentinel flow rule (resource "placeOrder", QPS from atlas.sentinel.place-order-qps):
+     * requests above the limit go to {@link #placeBlocked} and change nothing.
      */
     @Override
+    @SentinelResource(value = SentinelRules.PLACE_ORDER, blockHandler = "placeBlocked",
+            exceptionsToIgnore = BizException.class)
     public PlaceOrderVO place(Long userId, PlaceOrderRequest request) {
         // 1. Local checks: cheap, nothing to undo.
         List<OrderItemRequest> lines = mergeLines(request.getItems());
         checkQuantityLimits(lines);
-        checkStoreOpen();
+        storeClock.requireOpen();
 
         // 2. The user must exist and be ACTIVE (BR-07).
         UserInfoDTO user = Remote.call(SERVICE_USER, () -> userClient.getById(userId));
@@ -131,6 +136,12 @@ public class OrderServiceImpl implements OrderService {
         }
     }
 
+    /** Sentinel block handler for {@link #place}: same parameters plus the BlockException. */
+    public PlaceOrderVO placeBlocked(Long userId, PlaceOrderRequest request, BlockException e) {
+        log.warn("placeOrder blocked by Sentinel flow rule for user {} ({})", userId, e.getClass().getSimpleName());
+        throw new BizException(ResultCode.TOO_MANY_REQUESTS);
+    }
+
     @Override
     public List<OrderVO> listMine(Long userId) {
         return assembler.toVOs(orderMapper.selectList(new LambdaQueryWrapper<Order>()
@@ -179,17 +190,6 @@ public class OrderServiceImpl implements OrderService {
         if (total > orderProperties.getMaxCupsPerOrder()) {
             throw new BizException(ResultCode.QUANTITY_LIMIT_EXCEEDED,
                     "At most " + orderProperties.getMaxCupsPerOrder() + " cups per order");
-        }
-    }
-
-    /** BR-01: open from openHour (inclusive) to closeHour (exclusive), in the store's time zone. */
-    private void checkStoreOpen() {
-        int open = storeProperties.getOpenHour();
-        int close = storeProperties.getCloseHour();
-        int hour = LocalTime.now(ZoneId.of(storeProperties.getZone())).getHour();
-        if (hour < open || hour >= close) {
-            throw new BizException(ResultCode.STORE_CLOSED,
-                    String.format("The store is closed. Opening hours: %02d:00 to %02d:00", open, close));
         }
     }
 

@@ -61,6 +61,19 @@ services:
       retries: 20
       start_period: 40s
 
+  # Sentinel Dashboard: live QPS per resource, flow / circuit-breaker rules. Login sentinel / sentinel.
+  # Each Java service sends heartbeats here and the dashboard calls back into it on port 8719+ at the
+  # host IP the service announces (spring.cloud.sentinel.transport.client-ip, default: auto-detected).
+  sentinel:
+    image: bladex/sentinel-dashboard:1.8.6
+    container_name: atlas-sentinel
+    # amd64-only image; runs under emulation on Apple Silicon, like Nacos.
+    platform: linux/amd64
+    environment:
+      TZ: Asia/Shanghai
+    ports:
+      - "8858:8858"
+
 volumes:
   atlas-mysql-data:
   atlas-redis-data:

@@ -10,6 +10,10 @@ spring:
       discovery:
         server-addr: localhost:8848
         ip: ${NACOS_DISCOVERY_IP:127.0.0.1}
+    loadbalancer:
+      cache:
+        # Reuse the Nacos instance list for 5 s (default 35 s): a new or stopped instance is noticed quickly.
+        ttl: 5s
     gateway:
       globalcors:
         # Answer CORS preflight (OPTIONS) even though most routes only match GET or POST.

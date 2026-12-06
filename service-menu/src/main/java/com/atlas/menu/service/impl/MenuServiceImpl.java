@@ -10,6 +10,7 @@ import com.atlas.menu.service.MenuService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
@@ -19,6 +20,12 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 
+/**
+ * Reads of the menu are cached in Redis (cache "menu", keys menu::drinks and menu::<id>, TTL 10 min).
+ * The "cache miss" log lines are the demo evidence: they only appear when the database is really queried.
+ * Any stock change clears the whole cache so customers never see stale stock for long.
+ */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class MenuServiceImpl implements MenuService {
@@ -28,6 +35,7 @@ public class MenuServiceImpl implements MenuService {
     @Override
     @Cacheable(value = "menu", key = "'drinks'")
     public List<Drink> listAll() {
+        log.info("Cache miss: loading the drink list from the database (cached as menu::drinks)");
         return drinkMapper.selectList(new LambdaQueryWrapper<Drink>()
                 .orderByAsc(Drink::getCategory)
                 .orderByAsc(Drink::getName));
@@ -36,6 +44,7 @@ public class MenuServiceImpl implements MenuService {
     @Override
     @Cacheable(value = "menu", key = "#id")
     public Drink getById(Long id) {
+        log.info("Cache miss: loading drink {} from the database (cached as menu::{})", id, id);
         Drink drink = drinkMapper.selectById(id);
         if (drink == null) {
             throw new BizException(ResultCode.NOT_FOUND, "Drink not found");
@@ -80,6 +89,7 @@ public class MenuServiceImpl implements MenuService {
                 throw new BizException(ResultCode.OUT_OF_STOCK);
             }
         }
+        log.info("Stock deducted for {} line(s); menu cache cleared", items.size());
         return true;
     }
 
@@ -93,6 +103,7 @@ public class MenuServiceImpl implements MenuService {
                     .eq(Drink::getId, item.getDrinkId())
                     .setSql("stock = stock + " + item.getQuantity()));
         }
+        log.info("Stock restored for {} line(s); menu cache cleared", items.size());
         return true;
     }
 

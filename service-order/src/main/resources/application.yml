@@ -4,6 +4,11 @@ server:
 spring:
   application:
     name: service-order
+  config:
+    # Nacos Config: settings in service-order.yaml (group DEFAULT_GROUP) override the atlas.* defaults
+    # below and are applied without a restart. "optional:" lets the service start without it.
+    # Published from nacos/service-order.yaml by nacos/publish.sh.
+    import: optional:nacos:service-order.yaml
   datasource:
     driver-class-name: org.h2.Driver
     url: jdbc:h2:mem:atlas_order;MODE=MySQL;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE
@@ -20,9 +25,20 @@ spring:
         # Register as 127.0.0.1: everything runs on one machine, and on macOS the JDK inherits the
         # system proxy (e.g. Clash), which would otherwise intercept calls to the Wi-Fi IP.
         ip: ${NACOS_DISCOVERY_IP:127.0.0.1}
+      config:
+        server-addr: localhost:8848
+    loadbalancer:
+      cache:
+        # How long the instance list from Nacos is reused (default 35 s). Short, so a second
+        # service-user instance (or a stopped one) is noticed within seconds during the demo.
+        ttl: 5s
     sentinel:
       transport:
         dashboard: localhost:8858
+        # The dashboard (in Docker) calls back into this service on port 8719+ at the IP announced here.
+        # Empty = the machine's own IP, which Docker Desktop can reach. Must be an IP: dashboard 1.8.6
+        # rejects host names. If the app is listed but shows no metrics, try SENTINEL_CLIENT_IP=192.168.65.254.
+        client-ip: ${SENTINEL_CLIENT_IP:}
       eager: true
     openfeign:
       client:
@@ -31,6 +47,12 @@ spring:
             # Fail fast instead of hanging the order request when a provider is slow or down.
             connect-timeout: 2000
             read-timeout: 5000
+
+# Sentinel guards every Feign call (resource "METHOD:http://service/path") and answers through the
+# fallback factories in client/fallback when a call fails or a circuit breaker is open.
+feign:
+  sentinel:
+    enabled: true
 
 mybatis-plus:
   configuration:
@@ -54,3 +76,14 @@ atlas:
     # BR-03
     max-cups-per-line: 10
     max-cups-per-order: 20
+  # Sentinel rules (see SentinelRuleProperties). Can be overridden in Nacos Config without a restart.
+  sentinel:
+    place-order-qps: 5
+    breaker:
+      resources:
+        - "POST:http://service-menu/menu/prices"
+        - "GET:http://service-user/user/{id}"
+      error-ratio: 0.5
+      min-requests: 3
+      stat-window-seconds: 10
+      open-seconds: 10

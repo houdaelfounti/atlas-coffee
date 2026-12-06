@@ -3,13 +3,14 @@ package com.atlas.order.client;
 import com.atlas.common.dto.OrderItemRequest;
 import com.atlas.common.dto.PricedItem;
 import com.atlas.common.result.Result;
+import com.atlas.order.client.fallback.MenuClientFallbackFactory;
 import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 
 import java.util.List;
 
-@FeignClient(name = "service-menu", contextId = "menuClient")
+@FeignClient(name = "service-menu", contextId = "menuClient", fallbackFactory = MenuClientFallbackFactory.class)
 public interface MenuClient {
 
     /** Validates every line (exists, on sale, size) and returns server-side prices (BR-02, BR-04). */
