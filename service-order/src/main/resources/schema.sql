@@ -1,0 +1,33 @@
+-- service-order schema (embedded H2 in MySQL mode, owned only by this service).
+-- Columns mirror com.atlas.order.entity.Order / OrderItem (snake_case <-> camelCase).
+
+CREATE TABLE IF NOT EXISTS t_order (
+    id              BIGINT AUTO_INCREMENT PRIMARY KEY,
+    order_no        VARCHAR(32)   NOT NULL,
+    user_id         BIGINT        NOT NULL,
+    store_id        BIGINT,
+    status          VARCHAR(20)   NOT NULL COMMENT 'OrderStatus enum name',
+    total_amount    DECIMAL(10,2) NOT NULL COMMENT 'Subtotal before discount',
+    discount_amount DECIMAL(10,2) NOT NULL DEFAULT 0,
+    pay_amount      DECIMAL(10,2) NOT NULL COMMENT 'total_amount - discount_amount, never below 0',
+    coupon_id       BIGINT,
+    pickup_code     VARCHAR(8),
+    create_time     DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    update_time     DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    pay_time        DATETIME,
+    CONSTRAINT uk_order_no UNIQUE (order_no)
+);
+CREATE INDEX IF NOT EXISTS idx_order_user ON t_order (user_id);
+CREATE INDEX IF NOT EXISTS idx_order_status ON t_order (status);
+
+CREATE TABLE IF NOT EXISTS t_order_item (
+    id         BIGINT AUTO_INCREMENT PRIMARY KEY,
+    order_id   BIGINT        NOT NULL,
+    drink_id   BIGINT        NOT NULL,
+    drink_name VARCHAR(100)  NOT NULL COMMENT 'Snapshot at order time',
+    size       VARCHAR(10)   NOT NULL,
+    price      DECIMAL(10,2) NOT NULL COMMENT 'Unit price snapshot from service-menu',
+    quantity   INT           NOT NULL,
+    sub_total  DECIMAL(10,2) NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_item_order ON t_order_item (order_id);

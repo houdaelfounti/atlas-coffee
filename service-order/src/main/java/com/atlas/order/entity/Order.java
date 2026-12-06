@@ -33,7 +33,7 @@ public class Order {
 
     private Long couponId;
 
-    /** 4-digit code shown once the order is READY */
+    /** 4-digit pickup code, issued at payment (BR-11) */
     private String pickupCode;
 
     private LocalDateTime createTime;
