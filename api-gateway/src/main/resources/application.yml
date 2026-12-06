@@ -1,0 +1,66 @@
+server:
+  # 7000 is taken on macOS by the AirPlay Receiver (ControlCenter).
+  port: 9000
+
+spring:
+  application:
+    name: api-gateway
+  cloud:
+    nacos:
+      discovery:
+        server-addr: localhost:8848
+        ip: ${NACOS_DISCOVERY_IP:127.0.0.1}
+    gateway:
+      globalcors:
+        # Answer CORS preflight (OPTIONS) even though most routes only match GET or POST.
+        add-to-simple-url-handler-mapping: true
+        cors-configurations:
+          '[/**]':
+            allowed-origins:
+              - http://localhost:5173
+            allowed-methods: [GET, POST, OPTIONS]
+            allowed-headers: [Authorization, Content-Type]
+            max-age: 3600
+      # Only endpoints the front end needs are routed. Internal endpoints (wallet deduct/restore,
+      # coupon validate/use/restore, menu prices/stock, user lookups by id) have no route: 404.
+      # StripPrefix=1 removes "/api", so /api/order/my reaches service-order as /order/my.
+      routes:
+        - id: user-login
+          uri: lb://service-user
+          predicates:
+            - Path=/api/user/login
+            - Method=POST
+          filters:
+            - StripPrefix=1
+        - id: user-self
+          uri: lb://service-user
+          predicates:
+            - Path=/api/user/me,/api/user/port
+            - Method=GET
+          filters:
+            - StripPrefix=1
+        - id: coupon-self
+          uri: lb://service-user
+          predicates:
+            - Path=/api/coupon/my
+            - Method=GET
+          filters:
+            - StripPrefix=1
+        - id: menu
+          uri: lb://service-menu
+          predicates:
+            - Path=/api/menu/drinks,/api/menu/drink/*
+            - Method=GET
+          filters:
+            - StripPrefix=1
+        - id: order
+          uri: lb://service-order
+          predicates:
+            - Path=/api/order/**
+          filters:
+            - StripPrefix=1
+
+atlas:
+  gateway:
+    public-paths:
+      - /api/user/login

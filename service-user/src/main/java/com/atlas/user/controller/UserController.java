@@ -1,5 +1,7 @@
 package com.atlas.user.controller;
 
+import com.atlas.common.auth.Caller;
+import com.atlas.common.constant.AuthHeaders;
 import com.atlas.common.dto.UserInfoDTO;
 import com.atlas.common.result.Result;
 import com.atlas.user.dto.LoginRequest;
@@ -27,6 +29,13 @@ public class UserController {
         return Result.ok(userService.login(request));
     }
 
+    /** The caller's own profile (wallet balance included). Identity from the gateway's X-User-Id. */
+    @GetMapping("/me")
+    public Result<UserInfoDTO> me(@RequestHeader(value = AuthHeaders.USER_ID, required = false) Long userId) {
+        return Result.ok(userService.getById(Caller.requireUser(userId)));
+    }
+
+    /** Internal: other services look users up by id. Not routed by the gateway. */
     @GetMapping("/{id}")
     public Result<UserInfoDTO> getById(@PathVariable Long id) {
         return Result.ok(userService.getById(id));
