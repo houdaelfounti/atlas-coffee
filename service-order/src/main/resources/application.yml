@@ -17,10 +17,20 @@ spring:
     nacos:
       discovery:
         server-addr: localhost:8848
+        # Register as 127.0.0.1: everything runs on one machine, and on macOS the JDK inherits the
+        # system proxy (e.g. Clash), which would otherwise intercept calls to the Wi-Fi IP.
+        ip: ${NACOS_DISCOVERY_IP:127.0.0.1}
     sentinel:
       transport:
         dashboard: localhost:8858
       eager: true
+    openfeign:
+      client:
+        config:
+          default:
+            # Fail fast instead of hanging the order request when a provider is slow or down.
+            connect-timeout: 2000
+            read-timeout: 5000
 
 mybatis-plus:
   configuration:
@@ -34,7 +44,11 @@ atlas:
     # Opening hours (24h). Orders outside this window are rejected (BR: store closed).
     open-hour: 8
     close-hour: 22
+    zone: Asia/Shanghai
   order:
     # Minutes before an unpaid (CREATED) order is automatically cancelled.
     timeout-minutes: 10
     pickup-code-length: 4
+    # BR-03
+    max-cups-per-line: 10
+    max-cups-per-order: 20

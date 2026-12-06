@@ -37,10 +37,15 @@
             <scope>runtime</scope>
         </dependency>
 
-        <!-- Service discovery + client-side load balancing for RestTemplate -->
+        <!-- Service discovery (Nacos) + declarative HTTP clients (OpenFeign) resolved by
+             service name through client-side load balancing (Spring Cloud LoadBalancer) -->
         <dependency>
             <groupId>com.alibaba.cloud</groupId>
             <artifactId>spring-cloud-starter-alibaba-nacos-discovery</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-starter-openfeign</artifactId>
         </dependency>
         <dependency>
             <groupId>org.springframework.cloud</groupId>

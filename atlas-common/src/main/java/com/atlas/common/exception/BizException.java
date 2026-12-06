@@ -17,4 +17,10 @@ public class BizException extends RuntimeException {
         super(message);
         this.code = resultCode.getCode();
     }
+
+    /** Re-throws a failure reported by another service with its original code and message. */
+    public BizException(int code, String message) {
+        super(message);
+        this.code = code;
+    }
 }
