@@ -16,6 +16,7 @@ export const api = {
   order: (orderNo) => http.get(`/order/${orderNo}`),
   pay: (orderNo) => http.post(`/order/pay/${orderNo}`),
   cancel: (orderNo) => http.post(`/order/cancel/${orderNo}`),
+  refund: (orderNo) => http.post(`/order/refund/${orderNo}`),
 
   // Barista only (the order service answers 403 for anyone else)
   queue: () => http.get('/order/queue'),

@@ -13,12 +13,13 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
 ### 2. Problem and scope
 
 - Luckin-style ordering: browse a 25-item menu, customise drinks (size, temperature, sweetness, milk,
-  espresso), order with a coupon, pay from a wallet, pick up with a code. English and 简体中文.
+  espresso), order with a coupon, pay from a wallet, follow the queue, cancel for a refund until the
+  barista starts, pick up with a code. English and 简体中文.
 - Two roles: customer and barista.
 - The brief asked for more than CRUD: one request crosses services, checks rules, changes state and
   returns an aggregated object. Here that is `POST /order/place`.
 - By the numbers: 4 services + gateway + Vue front end, 12 business rules, 19 acceptance tests,
-  7 governance capabilities, 13 unit tests, about 3,500 lines of Java and 2,200 of Vue, JavaScript and CSS.
+  7 governance capabilities, 20 unit tests, about 4,300 lines of Java and 2,500 of Vue, JavaScript and CSS.
 
 ### 3. Architecture and service split
 
@@ -41,9 +42,11 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
 ### 5. Business rules and the order lifecycle
 
 - BR table, condensed to the six that matter most: BR-02, BR-04, BR-05, BR-07, BR-11, BR-12.
-- State diagram: CREATED → PAID → PREPARING → READY → PICKED_UP; CREATED → CANCELLED.
-- Every transition is one conditional update (`WHERE status = 'CREATED'`): a double click, a
-  second barista or the timeout job can never apply it twice.
+- State diagram: CREATED → PAID → PREPARING → READY → PICKED_UP; CREATED → CANCELLED;
+  PAID → REFUNDED (customer cancels before the barista starts).
+- Every transition is one conditional update (`WHERE status = 'PAID'`): a double click, a second
+  barista, the timeout job, or a refund racing "Start preparing" can never apply two transitions.
+- After payment: queue position and wait estimate, a ready alert on any page, step times on the tracker.
 
 ### 6. Consistency and concurrency
 
@@ -55,6 +58,8 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
   - End-to-end: 5 simultaneous orders on 3 cups → 3 created, 2 sold out.
 - Compensation is idempotent (BR-12): 5 parallel cancels of one order restore stock once.
   A payment that loses a race with the timeout is refunded.
+- `OrderLifecycleTest`: refund vs. "Start preparing", 20 rounds of 4 simultaneous calls → exactly one
+  wins each time, and money comes back only when the refund won.
 - Honest limit: no distributed transaction manager (see slide 12).
 
 ### 7. Gateway and security
@@ -68,8 +73,8 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
 ### 8. Registry, configuration, load balancing
 
 - Nacos registry: services find each other by name.
-- Nacos Config: opening hours and the order rate limit change live. Demo: closing the store takes
-  effect in about a second, with a log line, no restart.
+- Nacos Config: opening hours, the order rate limit and the prep time per item change live. Demo:
+  closing the store takes effect in about a second, with a log line, no restart.
 - LoadBalancer: two service-user instances, calls alternate between 8071 and 8072.
 
 ### 9. Flow control and circuit breaking
@@ -94,7 +99,8 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
 - English and 简体中文 with vue-i18n; menu texts come from the server in both languages.
 - Drink pictures are drawn as SVG from a key in the menu data (no image files); hot and iced cups differ.
 - Talks only to the gateway; 401 → back to login, 429 → "store is busy" warning, 503 → clear error.
-- Polling: the customer sees the barista's progress without reloading.
+- Polling: the customer sees the barista's progress without reloading, and a toast, chime, browser
+  notification and blinking tab title when the order is ready.
 
 ### 12. Results, limitations, next steps
 
@@ -103,7 +109,7 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
   - No distributed transactions.
   - In-memory H2 for menu and orders, so single instances.
   - Sentinel rules edited in the dashboard are not persisted.
-  - The barista queue API still returns the pickup code.
+  - Polling instead of push; a one-barista wait estimate.
 - Next steps:
   - Seata or MQ with an outbox.
   - MySQL for every service.
@@ -181,6 +187,16 @@ A cafe runs out of a product (croissants, a cold-brew batch), not of "Large". Th
 of the same item and updates each item once, in id order, so concurrent orders lock rows in the same order.
 Ingredient stock (oat milk, syrups) would be a separate table.
 
-**Why does the barista queue API include the pickup code?**
-It is the same order view the customer gets. The UI never shows it, but the API should use a separate
-barista view without the code. Known and listed.
+**Can the barista cheat the pickup code?**
+No. Staff answers (queue, order detail, every barista action) never contain it: the code goes only to
+the customer who owns the order, so the hand-over really needs the customer's screen. A unit test
+checks every staff answer.
+
+**What if the customer cancels just as the barista starts the drink?**
+Both are conditional updates on status PAID. The database applies one; the other changes 0 rows and
+gets an error (1011 "too late to refund" or 1012 "the customer cancelled"). Money, coupon and stock come
+back only if the refund won, and only once. `OrderLifecycleTest` races them 20 times.
+
+**Why polling and not WebSocket or SSE?**
+Polling every 4 s while an order is at the bar is simple, works through the gateway and any proxy, and
+is enough for a cafe. Push (SSE through the gateway) would cut requests and delay; it is a next step.

@@ -4,14 +4,17 @@ import { useI18n } from 'vue-i18n'
 import { api, refreshUser } from '../api'
 import { errorMessage, loc } from '../i18n'
 import { session, isBarista } from '../session'
-import { ACTIVE_STATUSES, countdown, dateTime, money, optionsSummary, shortNo } from '../format'
+import { ACTIVE_STATUSES, countdown, dateTime, money, optionsSummary, shortNo, time } from '../format'
 import { toast, toastError } from '../toast'
+import { askNotificationPermission, checkOrdersSoon, notificationState } from '../orderAlerts'
 import StatusBadge from '../components/StatusBadge.vue'
 
 const props = defineProps({ orderNo: { type: String, required: true } })
 const { t } = useI18n()
 
 const STEPS = ['CREATED', 'PAID', 'PREPARING', 'READY', 'PICKED_UP']
+// When each step happened, shown under it on the tracker.
+const STEP_TIME = { CREATED: 'createTime', PAID: 'payTime', PREPARING: 'prepareTime', READY: 'readyTime', PICKED_UP: 'pickupTime' }
 
 const order = ref(null)
 const loading = ref(true)
@@ -63,7 +66,21 @@ watch(() => props.orderNo, () => load())
 const isOwner = computed(() => order.value && session.user && order.value.userId === session.user.id)
 const stepIndex = computed(() => STEPS.indexOf(order.value?.status))
 const payLeft = computed(() => (order.value?.status === 'CREATED' ? countdown(order.value.payDeadline, now.value) : null))
-const showCode = computed(() => ['PAID', 'PREPARING', 'READY'].includes(order.value?.status))
+const closed = computed(() => ['CANCELLED', 'REFUNDED'].includes(order.value?.status))
+// The code is sent only to its owner; staff must be shown it at the counter.
+const showCode = computed(() => isOwner.value && !!order.value?.pickupCode)
+const waiting = computed(() => isOwner.value && ['PAID', 'PREPARING'].includes(order.value?.status))
+const closedNotice = computed(() => {
+  const o = order.value
+  if (o?.status === 'REFUNDED') return t(o.couponId ? 'order.refundedCoupon' : 'order.refunded', { amount: money(o.payAmount) })
+  return t(o?.couponId ? 'order.cancelledCoupon' : 'order.cancelled')
+})
+const totalLabel = computed(() => {
+  const o = order.value
+  if (o.status === 'REFUNDED') return t('order.refundedAmount')
+  if (o.payTime) return t('order.paid')
+  return o.status === 'CANCELLED' ? t('cart.total') : t('order.toPay')
+})
 const lowBalance = computed(
   () => order.value && session.user && Number(session.user.walletBalance) < Number(order.value.payAmount),
 )
@@ -74,6 +91,7 @@ async function pay() {
     order.value = await api.pay(props.orderNo)
     toast(t('order.paidToast', { code: order.value.pickupCode }), 'success')
     refreshUser().catch(() => {})
+    checkOrdersSoon()
   } catch (e) {
     toastError(e)
     load({ quiet: true })
@@ -89,6 +107,24 @@ async function cancel() {
     order.value = await api.cancel(props.orderNo)
     toast(t('order.cancelledToast'), 'info')
   } catch (e) {
+    toastError(e)
+    load({ quiet: true })
+  } finally {
+    busy.value = ''
+  }
+}
+
+// Paid but not started yet: the customer can still cancel and gets everything back.
+async function refund() {
+  const amount = money(order.value.payAmount)
+  if (!window.confirm(t(order.value.couponId ? 'order.confirmRefundCoupon' : 'order.confirmRefund', { amount }))) return
+  busy.value = 'refund'
+  try {
+    order.value = await api.refund(props.orderNo)
+    toast(t('order.refundedToast', { amount }), 'info')
+    refreshUser().catch(() => {})
+  } catch (e) {
+    // Typically 1011: the barista started it a moment ago.
     toastError(e)
     load({ quiet: true })
   } finally {
@@ -117,12 +153,22 @@ async function cancel() {
         <StatusBadge :status="order.status" />
       </header>
 
-      <ol v-if="order.status !== 'CANCELLED'" class="steps">
+      <ol v-if="!closed" class="steps">
         <li v-for="(s, i) in STEPS" :key="s" :class="{ done: i <= stepIndex, current: i === stepIndex }">
           <span class="step-dot"></span>{{ t(`order.steps.${s}`) }}
+          <small v-if="order[STEP_TIME[s]]" class="step-time">{{ time(order[STEP_TIME[s]]) }}</small>
         </li>
       </ol>
-      <p v-else class="notice">{{ t(order.couponId ? 'order.cancelledCoupon' : 'order.cancelled') }}</p>
+      <p v-else class="notice">{{ closedNotice }}</p>
+
+      <div v-if="waiting && order.progress" class="progress-box" aria-live="polite">
+        <strong>{{ order.status === 'PREPARING' ? t('order.beingMade') : t('order.ahead', order.progress.ordersAhead) }}</strong>
+        <span>{{ t('order.eta', { min: order.progress.waitMinutes }) }}</span>
+        <button v-if="notificationState === 'default'" type="button" class="link-btn" @click="askNotificationPermission">
+          🔔 {{ t('order.notifyMe') }}
+        </button>
+        <span v-else-if="notificationState === 'granted'" class="muted small">{{ t('order.notifyOn') }}</span>
+      </div>
 
       <div v-if="showCode" class="pickup">
         <span class="muted">{{ t('order.pickupCode') }}</span>
@@ -144,7 +190,7 @@ async function cancel() {
         <div><dt>{{ t('cart.subtotal') }}</dt><dd>{{ money(order.totalAmount) }}</dd></div>
         <div v-if="Number(order.discountAmount)"><dt>{{ t('cart.discount') }}</dt><dd>−{{ money(order.discountAmount) }}</dd></div>
         <div class="total">
-          <dt>{{ order.payTime ? t('order.paid') : order.status === 'CANCELLED' ? t('cart.total') : t('order.toPay') }}</dt>
+          <dt>{{ totalLabel }}</dt>
           <dd>{{ money(order.payAmount) }}</dd>
         </div>
       </dl>
@@ -166,6 +212,16 @@ async function cancel() {
           </button>
         </div>
       </div>
+
+      <div v-if="order.status === 'PAID' && isOwner" class="pay-box">
+        <p class="muted">{{ t('order.refundUntil') }}</p>
+        <div class="actions">
+          <button class="btn btn-ghost" :disabled="!!busy" @click="refund">
+            {{ busy === 'refund' ? t('order.refunding') : t('order.refund', { amount: money(order.payAmount) }) }}
+          </button>
+        </div>
+      </div>
+      <p v-else-if="order.status === 'PREPARING' && isOwner" class="muted small refund-note">{{ t('order.tooLate') }}</p>
     </article>
   </section>
 </template>

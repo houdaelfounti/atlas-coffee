@@ -6,9 +6,10 @@ package com.atlas.common.enums;
  * <pre>
  * CREATED --pay--> PAID --prepare--> PREPARING --ready--> READY --pickup(code)--> PICKED_UP
  * CREATED --cancel / timeout--> CANCELLED
+ * PAID --refund (before the barista starts)--> REFUNDED
  * </pre>
  *
- * PICKED_UP and CANCELLED are terminal.
+ * PICKED_UP, CANCELLED and REFUNDED are terminal.
  */
 public enum OrderStatus {
     CREATED,
@@ -16,5 +17,6 @@ public enum OrderStatus {
     PREPARING,
     READY,
     PICKED_UP,
-    CANCELLED
+    CANCELLED,
+    REFUNDED
 }

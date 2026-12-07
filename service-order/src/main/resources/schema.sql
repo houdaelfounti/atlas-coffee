@@ -15,12 +15,17 @@ CREATE TABLE IF NOT EXISTS t_order (
     create_time     DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
     update_time     DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
     pay_time        DATETIME,
+    -- When each later step happened: shown on the customer's step tracker.
+    prepare_time    DATETIME,
+    ready_time      DATETIME,
+    pickup_time     DATETIME,
+    refund_time     DATETIME,
     CONSTRAINT uk_order_no UNIQUE (order_no)
 );
 CREATE INDEX IF NOT EXISTS idx_order_user ON t_order (user_id);
 CREATE INDEX IF NOT EXISTS idx_order_status ON t_order (status);
 -- BR-11: a pickup code is unique among active orders. Only PAID/PREPARING/READY orders hold one
--- (it is cleared at pickup), and NULLs don't collide, so the database itself enforces uniqueness.
+-- (it is cleared at pickup and refund), and NULLs don't collide, so the database itself enforces uniqueness.
 CREATE UNIQUE INDEX IF NOT EXISTS uk_order_pickup_code ON t_order (pickup_code);
 
 CREATE TABLE IF NOT EXISTS t_order_item (

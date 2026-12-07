@@ -58,6 +58,7 @@ export const STATUS_TONE = {
   READY: 'success',
   PICKED_UP: 'muted',
   CANCELLED: 'muted',
+  REFUNDED: 'muted',
 }
 
 export const ACTIVE_STATUSES = ['CREATED', 'PAID', 'PREPARING', 'READY']

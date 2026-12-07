@@ -1,6 +1,6 @@
 # Demo recording script
 
-Target length about 7.5 minutes (the brief allows 5 to 8); trim scene 5 or 7 if you run long. Everything shown is the real system; the
+Target length about 8 minutes (the brief allows 5 to 8); trim scene 5 or 7 if you run long. Everything shown is the real system; the
 only helper is `scripts/demo.mjs`, which calls the same gateway API as the front end.
 "Say" lines are suggestions; keep them short and let the screen do the work.
 
@@ -37,15 +37,15 @@ Do this about 15 minutes before, then do one dry run and reset again.
 |---|---|---|---|
 | 1 | 0:00 | Architecture | |
 | 2 | 0:20 | Registry | Nacos discovery |
-| 3 | 0:45 | Ordering flow in the browser, options, 中文 | Gateway, cross-service order |
-| 4 | 3:15 | Gateway security | JWT, hidden internal endpoints |
-| 5 | 3:35 | Load balancing | LoadBalancer + Feign |
-| 6 | 4:00 | Concurrency | Atomic stock |
-| 7 | 4:30 | Cache | Redis |
-| 8 | 5:00 | Flow control | Sentinel flow rule |
-| 9 | 5:45 | Circuit breaker and fallback | Sentinel degrade rule |
-| 10 | 6:45 | Live configuration | Nacos Config |
-| 11 | 7:30 | Wrap-up | |
+| 3 | 0:45 | Ordering flow in the browser: options, 中文, queue and ready alert, refund | Gateway, cross-service order, compensation |
+| 4 | 3:45 | Gateway security | JWT, hidden internal endpoints |
+| 5 | 4:05 | Load balancing | LoadBalancer + Feign |
+| 6 | 4:30 | Concurrency | Atomic stock |
+| 7 | 5:00 | Cache | Redis |
+| 8 | 5:20 | Flow control | Sentinel flow rule |
+| 9 | 6:00 | Circuit breaker and fallback | Sentinel degrade rule |
+| 10 | 6:50 | Live configuration | Nacos Config |
+| 11 | 7:35 | Wrap-up | |
 
 ### 1. Architecture (20 s)
 
@@ -61,7 +61,7 @@ Open service-user's details: **two instances, 8071 and 8072**.
 
 > Say: "Every service registers in Nacos by name. Services find each other here, never by address."
 
-### 3. Ordering flow (2.5 min)
+### 3. Ordering flow (3 min)
 
 Window A:
 
@@ -84,16 +84,29 @@ Window A:
 
    > Say: "The menu service sends every text in both languages, so switching needs no new request."
 
-6. **Pay ¥82.** Wallet chip 200 → **118**, the **pickup code** appears.
+6. **Pay ¥82.** Wallet chip 200 → **118**, the **pickup code** appears. Above it: **"You're next ·
+   Ready in about 5 min"** (3 items × 90 s), and below the totals **Cancel and refund ¥82**.
 
 Window B:
 
-7. Log in as **barista**. The order is in "To prepare" with the options on the ticket, **without** the pickup code.
-8. **Start preparing.** Switch to window A: within 4 s the tracker moves to Preparing (polling).
-9. **Mark ready.** Type a wrong code (1111): "Wrong pickup code". Type alice's code: handed over.
-   Window A shows **Picked up**.
+7. Log in as **barista**. The order is in "To prepare" with the options on the ticket, **without** the
+   pickup code: the API does not send it to staff at all.
+8. **Start preparing.** Switch to window A: within 4 s the tracker moves to Preparing with the time,
+   "The barista is making your order", and the refund button is replaced by "can no longer be cancelled".
+   In window A click **Menu**, as if the customer kept browsing.
+9. **Mark ready.** Window A, still on the menu, shows a green **"Order #… is ready. Show code …"** toast
+   with a chime. In window B type a wrong code (1111): "Wrong pickup code". Type alice's code: handed over.
 
-Optional (15 s): log in as **charlie** in window A and order anything: "This account is frozen".
+   > Say: "The customer hears about it on any page. Staff never receive the code, so the hand-over
+   > really needs the customer's phone."
+
+10. **Refund** (30 s). Window A: add a **Butter Croissant**, place the order, pay ¥15 (wallet 118 → 103),
+    then **Cancel and refund ¥15**: status Refunded, wallet back to **118**. In window B the ticket
+    disappears from "To prepare" at the next refresh.
+
+    > Say: "Until the barista starts, the customer can cancel and gets money, coupon and stock back.
+    > Refund and 'Start preparing' are both conditional updates on status PAID, so if both happen at
+    > the same moment exactly one wins. A unit test races them 20 times.
 
 ### 4. Gateway security (20 s)
 
@@ -125,7 +138,7 @@ stock 0, three PASS lines; the test orders are cancelled and the cup comes back.
 > Say: "Stock is changed by one conditional UPDATE, so the database decides who gets the last cup.
 > A unit test proves the same with 20 buyers for 3 cups."
 
-### 7. Cache (30 s)
+### 7. Cache (20 s)
 
 ```bash
 node scripts/demo.mjs cache
@@ -178,8 +191,10 @@ counts the last 10 seconds, and the successful burst orders would keep the error
 4. Run `store` again: **CLOSED now**. In window A, **without reloading**, place an order: the server
    answers "The store is closed". Now reload: the badge says Closed and the order button is disabled.
 5. Change it back and Publish.
+6. Optional: change `atlas.order.prep-seconds-per-item` (90 → 180) and Publish: the log shows
+   `Prep time changed from Nacos Config: 90 s -> 180 s per item`, and an open order page doubles its wait estimate.
 
-> Say: "Opening hours and the order rate limit live in Nacos and apply without a restart."
+> Say: "Opening hours, the order rate limit and the prep time live in Nacos and apply without a restart."
 
 ### 11. Wrap-up (20 s)
 

@@ -53,6 +53,13 @@ public class OrderController {
         return Result.ok(lifecycleService.cancel(orderNo, Caller.requireUser(userId)));
     }
 
+    /** Cancel a paid order before the barista starts it: payment, coupon and stock come back. */
+    @PostMapping("/refund/{orderNo}")
+    public Result<OrderVO> refund(@PathVariable String orderNo,
+                                  @RequestHeader(value = AuthHeaders.USER_ID, required = false) Long userId) {
+        return Result.ok(lifecycleService.refund(orderNo, Caller.requireUser(userId)));
+    }
+
     /** Liveness probe: tells which instance answered. */
     @GetMapping("/port")
     public Result<Integer> port() {

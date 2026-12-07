@@ -13,6 +13,7 @@ import com.atlas.order.entity.Order;
 import com.atlas.order.entity.OrderItem;
 import com.atlas.order.mapper.OrderItemMapper;
 import com.atlas.order.vo.OrderItemVO;
+import com.atlas.order.vo.OrderProgressVO;
 import com.atlas.order.vo.OrderVO;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
@@ -34,6 +35,7 @@ public class OrderAssembler {
     private final OrderItemMapper orderItemMapper;
     private final OrderProperties orderProperties;
     private final ObjectMapper objectMapper;
+    private final QueueEstimator queueEstimator;
 
     public List<OrderItem> items(Order order) {
         return orderItemMapper.selectList(new LambdaQueryWrapper<OrderItem>()
@@ -63,11 +65,13 @@ public class OrderAssembler {
         return item;
     }
 
+    /** One order, with its place in the queue while it waits at the bar. */
     public OrderVO toVO(Order order) {
-        return toVO(order, items(order));
+        List<OrderItem> items = items(order);
+        return toVO(order, items, queueEstimator.estimate(order, items));
     }
 
-    /** One query for all lines instead of one per order. */
+    /** Lists: one query for all lines instead of one per order, and no queue estimate. */
     public List<OrderVO> toVOs(List<Order> orders) {
         if (orders.isEmpty()) {
             return List.of();
@@ -83,13 +87,18 @@ public class OrderAssembler {
     }
 
     public OrderVO toVO(Order o, List<OrderItem> items) {
+        return toVO(o, items, null);
+    }
+
+    private OrderVO toVO(Order o, List<OrderItem> items, OrderProgressVO progress) {
         List<OrderItemVO> itemVOs = items.stream()
                 .map(i -> new OrderItemVO(i.getDrinkId(), new LocalizedText(i.getDrinkName(), i.getDrinkNameZh()),
                         readOptions(i.getOptions()), i.getPrice(), i.getQuantity(), i.getSubTotal()))
                 .toList();
         return new OrderVO(o.getOrderNo(), o.getUserId(), o.getStatus(),
                 o.getTotalAmount(), o.getDiscountAmount(), o.getPayAmount(),
-                o.getCouponId(), o.getPickupCode(), o.getCreateTime(), o.getPayTime(), payDeadline(o), itemVOs);
+                o.getCouponId(), o.getPickupCode(), o.getCreateTime(), o.getPayTime(), payDeadline(o),
+                o.getPrepareTime(), o.getReadyTime(), o.getPickupTime(), o.getRefundTime(), progress, itemVOs);
     }
 
     private String writeOptions(List<PricedOption> options) {

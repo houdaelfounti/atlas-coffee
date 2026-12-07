@@ -196,7 +196,7 @@ input:focus, select:focus, .btn:focus-visible, .chip:focus-visible { outline: 2p
 .detail-head { display: flex; justify-content: space-between; align-items: start; gap: 12px; }
 .detail-head p { margin: 4px 0 0; }
 .steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; font-size: 0.8rem; color: var(--muted); }
-.steps li { display: grid; justify-items: center; gap: 6px; text-align: center; position: relative; }
+.steps li { display: grid; justify-items: center; align-content: start; gap: 6px; text-align: center; position: relative; }
 .steps li::before { content: ''; position: absolute; top: 6px; left: -50%; right: 50%; height: 2px; background: var(--line); z-index: 0; }
 .steps li:first-child::before { display: none; }
 .steps li.done::before { background: var(--brand); }
@@ -205,6 +205,11 @@ input:focus, select:focus, .btn:focus-visible, .chip:focus-visible { outline: 2p
 .steps li.done .step-dot { background: var(--brand); }
 .steps li.current { font-weight: 700; color: var(--brand); }
 .steps li.current .step-dot { box-shadow: 0 0 0 4px var(--brand-soft); }
+.step-time { margin-top: -4px; font-size: 0.72rem; font-weight: 400; color: var(--muted); }
+.progress-box { display: grid; justify-items: center; gap: 4px; padding: 14px; margin-bottom: 12px; border: 1px dashed var(--brand); border-radius: 12px; text-align: center; color: var(--brand); }
+.progress-box strong { font-size: 1.05rem; }
+.progress-box .link-btn { margin-top: 4px; }
+.refund-note { margin: 12px 0 0; }
 .pickup { display: grid; justify-items: center; gap: 4px; padding: 18px; background: var(--brand-soft); border-radius: 12px; text-align: center; }
 .pickup-code { font-size: 2.6rem; letter-spacing: 0.3em; color: var(--brand); padding-left: 0.3em; }
 .lines { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }

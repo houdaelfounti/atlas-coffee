@@ -41,4 +41,12 @@ public class Order {
     private LocalDateTime updateTime;
 
     private LocalDateTime payTime;
+
+    private LocalDateTime prepareTime;
+
+    private LocalDateTime readyTime;
+
+    private LocalDateTime pickupTime;
+
+    private LocalDateTime refundTime;
 }

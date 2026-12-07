@@ -76,6 +76,8 @@ atlas:
     # BR-03: per item (all options together) and per order
     max-cups-per-line: 10
     max-cups-per-order: 20
+    # Wait estimate shown to the customer: (items ahead + own items) x this many seconds.
+    prep-seconds-per-item: 90
   # Sentinel rules (see SentinelRuleProperties). Can be overridden in Nacos Config without a restart.
   sentinel:
     place-order-qps: 5

@@ -1,6 +1,7 @@
 package com.atlas.order.service.impl;
 
 import com.atlas.common.dto.OrderItemRequest;
+import com.atlas.common.enums.OrderStatus;
 import com.atlas.common.exception.BizException;
 import com.atlas.common.result.ResultCode;
 import com.atlas.order.client.CouponClient;
@@ -15,6 +16,7 @@ import com.atlas.order.service.support.OrderAssembler;
 import com.atlas.order.vo.OrderVO;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.toolkit.support.SFunction;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
@@ -75,8 +77,8 @@ public class OrderLifecycleServiceImpl implements OrderLifecycleService {
             return assembler.toVO(find(orderNo));
         } catch (RuntimeException e) {
             // Lost a race (second pay click, or the timeout cancelled it meanwhile): give the money back.
-            if (charged) {
-                refund(userId, amount, orderNo);
+            if (charged && returnPayment(userId, amount, orderNo)) {
+                log.warn("Compensation: returned {} to user {} for order {}", amount, userId, orderNo);
             }
             throw e;
         }
@@ -87,6 +89,20 @@ public class OrderLifecycleServiceImpl implements OrderLifecycleService {
         Order order = loadOwned(orderNo, userId);
         if (!cancelAndRestore(order, "cancelled by the customer")) {
             throw new BizException(ResultCode.ORDER_STATUS_INVALID, "Only unpaid orders can be cancelled (order is " + order.getStatus() + ")");
+        }
+        return assembler.toVO(find(orderNo));
+    }
+
+    @Override
+    public OrderVO refund(String orderNo, Long userId) {
+        Order order = loadOwned(orderNo, userId);
+        if (!refundAndRestore(order)) {
+            String status = find(orderNo).getStatus();
+            if (PREPARING.name().equals(status) || READY.name().equals(status)) {
+                throw new BizException(ResultCode.ORDER_ALREADY_STARTED);
+            }
+            throw new BizException(ResultCode.ORDER_STATUS_INVALID,
+                    "Only paid orders the barista has not started can be refunded (order is " + status + ")");
         }
         return assembler.toVO(find(orderNo));
     }
@@ -111,18 +127,19 @@ public class OrderLifecycleServiceImpl implements OrderLifecycleService {
     @Override
     public List<OrderVO> queue() {
         return assembler.toVOs(orderMapper.selectList(new LambdaQueryWrapper<Order>()
-                .in(Order::getStatus, PAID.name(), PREPARING.name(), READY.name())
-                .orderByAsc(Order::getPayTime)));
+                        .in(Order::getStatus, PAID.name(), PREPARING.name(), READY.name())
+                        .orderByAsc(Order::getPayTime)))
+                .stream().map(OrderVO::withoutPickupCode).toList();
     }
 
     @Override
     public OrderVO prepare(String orderNo) {
-        return transition(orderNo, PAID.name(), PREPARING.name());
+        return transition(orderNo, PAID, PREPARING, Order::getPrepareTime);
     }
 
     @Override
     public OrderVO ready(String orderNo) {
-        return transition(orderNo, PREPARING.name(), READY.name());
+        return transition(orderNo, PREPARING, READY, Order::getReadyTime);
     }
 
     @Override
@@ -132,25 +149,27 @@ public class OrderLifecycleServiceImpl implements OrderLifecycleService {
             throw new BizException(ResultCode.NOT_FOUND, "Order not found");
         }
         if (!READY.name().equals(order.getStatus())) {
-            throw new BizException(ResultCode.ORDER_STATUS_INVALID, "Order is " + order.getStatus() + ", expected READY");
+            throw wrongStatus(order.getStatus(), READY);
         }
         if (!code.equals(order.getPickupCode())) {
             log.warn("Order {}: wrong pickup code entered", orderNo);
             throw new BizException(ResultCode.PICKUP_CODE_WRONG);
         }
         // The code is released (set to NULL) so it can be issued again; the unique index only covers active orders.
+        LocalDateTime now = LocalDateTime.now();
         int updated = orderMapper.update(null, new LambdaUpdateWrapper<Order>()
                 .eq(Order::getOrderNo, orderNo)
                 .eq(Order::getStatus, READY.name())
                 .eq(Order::getPickupCode, code)
                 .set(Order::getStatus, PICKED_UP.name())
                 .set(Order::getPickupCode, null)
-                .set(Order::getUpdateTime, LocalDateTime.now()));
+                .set(Order::getPickupTime, now)
+                .set(Order::getUpdateTime, now));
         if (updated == 0) {
             throw new BizException(ResultCode.ORDER_STATUS_INVALID, "Order was already picked up");
         }
         log.info("Order {} READY -> PICKED_UP (code {} verified)", orderNo, code);
-        return assembler.toVO(find(orderNo));
+        return assembler.toVO(find(orderNo)).withoutPickupCode();
     }
 
     // ---------------------------------------------------------------- state changes
@@ -169,25 +188,58 @@ public class OrderLifecycleServiceImpl implements OrderLifecycleService {
         if (updated == 0) {
             return false;
         }
+        restoreCouponAndStock(order);
+        log.info("Order {} CREATED -> CANCELLED ({}): stock{} restored",
+                order.getOrderNo(), reason, order.getCouponId() != null ? " and coupon " + order.getCouponId() : "");
+        return true;
+    }
+
+    /**
+     * PAID -> REFUNDED, then the payment, coupon and stock go back. Same guard as cancel (BR-12): the barista's
+     * "prepare" is also a conditional update on status PAID, so when both arrive together exactly one of them
+     * changes the row and the other changes nothing. The pickup code is released.
+     */
+    private boolean refundAndRestore(Order order) {
+        LocalDateTime now = LocalDateTime.now();
+        int updated = orderMapper.update(null, new LambdaUpdateWrapper<Order>()
+                .eq(Order::getOrderNo, order.getOrderNo())
+                .eq(Order::getStatus, PAID.name())
+                .set(Order::getStatus, REFUNDED.name())
+                .set(Order::getPickupCode, null)
+                .set(Order::getRefundTime, now)
+                .set(Order::getUpdateTime, now));
+        if (updated == 0) {
+            return false;
+        }
+        BigDecimal amount = order.getPayAmount();
+        if (amount.signum() > 0) {
+            returnPayment(order.getUserId(), amount, order.getOrderNo());
+        }
+        restoreCouponAndStock(order);
+        log.info("Order {} PAID -> REFUNDED (cancelled before preparation): {} back to user {}, stock{} restored",
+                order.getOrderNo(), amount, order.getUserId(),
+                order.getCouponId() != null ? " and coupon " + order.getCouponId() : "");
+        return true;
+    }
+
+    /** Compensation shared by cancel and refund. A failure is logged loudly; the status change stands. */
+    private void restoreCouponAndStock(Order order) {
         List<OrderItemRequest> lines = assembler.stockLines(assembler.items(order));
         Long couponId = order.getCouponId();
         if (couponId != null) {
             try {
                 Remote.call(SERVICE_USER, () -> couponClient.restore(couponId));
             } catch (RuntimeException e) {
-                log.error("COMPENSATION FAILED: order {} cancelled but coupon {} not restored: {}",
+                log.error("COMPENSATION FAILED: order {} closed but coupon {} not restored: {}",
                         order.getOrderNo(), couponId, e.getMessage());
             }
         }
         try {
             Remote.call(SERVICE_MENU, () -> menuClient.restoreStock(lines));
         } catch (RuntimeException e) {
-            log.error("COMPENSATION FAILED: order {} cancelled but stock not restored: {}",
+            log.error("COMPENSATION FAILED: order {} closed but stock not restored: {}",
                     order.getOrderNo(), e.getMessage());
         }
-        log.info("Order {} CREATED -> CANCELLED ({}): stock{} restored",
-                order.getOrderNo(), reason, couponId != null ? " and coupon " + couponId : "");
-        return true;
     }
 
     /** CREATED -> PAID with a fresh pickup code. A duplicate code hits the unique index, so try another. */
@@ -214,34 +266,47 @@ public class OrderLifecycleServiceImpl implements OrderLifecycleService {
         throw new BizException(ResultCode.SERVICE_UNAVAILABLE, "Could not issue a pickup code, please try again");
     }
 
-    /** Barista steps: one conditional update; a wrong current status gives ORDER_STATUS_INVALID. */
-    private OrderVO transition(String orderNo, String from, String to) {
+    /**
+     * Barista steps: one conditional update that also stamps when the step happened. A wrong current status
+     * gives ORDER_STATUS_INVALID, or ORDER_REFUNDED when the customer cancelled first.
+     */
+    private OrderVO transition(String orderNo, OrderStatus from, OrderStatus to, SFunction<Order, LocalDateTime> stepTime) {
+        LocalDateTime now = LocalDateTime.now();
         int updated = orderMapper.update(null, new LambdaUpdateWrapper<Order>()
                 .eq(Order::getOrderNo, orderNo)
-                .eq(Order::getStatus, from)
-                .set(Order::getStatus, to)
-                .set(Order::getUpdateTime, LocalDateTime.now()));
+                .eq(Order::getStatus, from.name())
+                .set(Order::getStatus, to.name())
+                .set(stepTime, now)
+                .set(Order::getUpdateTime, now));
         Order order = find(orderNo);
         if (order == null) {
             throw new BizException(ResultCode.NOT_FOUND, "Order not found");
         }
         if (updated == 0) {
-            throw new BizException(ResultCode.ORDER_STATUS_INVALID,
-                    "Order is " + order.getStatus() + ", expected " + from);
+            throw wrongStatus(order.getStatus(), from);
         }
         log.info("Order {} {} -> {}", orderNo, from, to);
-        return assembler.toVO(order);
+        return assembler.toVO(order).withoutPickupCode();
+    }
+
+    private BizException wrongStatus(String actual, OrderStatus expected) {
+        if (REFUNDED.name().equals(actual)) {
+            return new BizException(ResultCode.ORDER_REFUNDED);
+        }
+        return new BizException(ResultCode.ORDER_STATUS_INVALID, "Order is " + actual + ", expected " + expected);
     }
 
     // ---------------------------------------------------------------- helpers
 
-    private void refund(Long userId, BigDecimal amount, String orderNo) {
+    /** Puts money back in the wallet. Returns false (and logs) if service-user could not be reached. */
+    private boolean returnPayment(Long userId, BigDecimal amount, String orderNo) {
         try {
             Remote.call(SERVICE_USER, () -> userClient.restoreBalance(userId, amount));
-            log.warn("Compensation: refunded {} to user {} for order {}", amount, userId, orderNo);
+            return true;
         } catch (RuntimeException e) {
-            log.error("COMPENSATION FAILED: {} not refunded to user {} for order {}: {}",
+            log.error("COMPENSATION FAILED: {} not returned to user {} for order {}: {}",
                     amount, userId, orderNo, e.getMessage());
+            return false;
         }
     }
 

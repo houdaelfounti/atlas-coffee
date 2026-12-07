@@ -2,8 +2,10 @@
 
 A mobile coffee-ordering system in the style of Luckin Coffee, built as microservices on
 **Spring Cloud Alibaba**. Customers browse a 25-item menu, customise their drinks (size, temperature,
-sweetness, milk, espresso), order with a coupon, pay from a wallet and get a pickup code; baristas work
-through a live queue and hand drinks over against that code. The front end is in English and 简体中文.
+sweetness, milk, espresso), order with a coupon, pay from a wallet and get a pickup code, see their place in the queue and get an
+alert when the drink is ready; until the barista starts, they can cancel for a full refund. Baristas work
+through a live queue and hand drinks over against the customer's code. The front end is in English and
+简体中文.
 
 Built as the capstone project for the course *Architecture-Based Software Development*. The goal is
 not CRUD: one order crosses three services, passes twelve business rules, changes state in each of them
@@ -93,7 +95,7 @@ sequenceDiagram
 | Capability | How | Where to see it |
 |---|---|---|
 | Registry and discovery | Nacos; every service registers under its module name | Nacos console > Service list: 4 services, service-user with 2 instances |
-| Config center, live refresh | Nacos Config `service-order.yaml`: opening hours and the order QPS limit | Edit and publish in the console: service-order logs `Store hours changed from Nacos Config`, `Sentinel rules reloaded`; no restart |
+| Config center, live refresh | Nacos Config `service-order.yaml`: opening hours, the order QPS limit and the prep time per item | Edit and publish in the console: service-order logs `Store hours changed from Nacos Config`, `Sentinel rules reloaded`, `Prep time changed from Nacos Config`; the customer's wait estimate follows; no restart |
 | Load balancing | Spring Cloud LoadBalancer (round robin) behind OpenFeign and the gateway's `lb://` routes | `GET /api/order/lb/port`: the service-user port alternates 8071 / 8072 |
 | API gateway | Spring Cloud Gateway: public routes only, JWT check, strips client-sent identity headers, CORS | No token: HTTP 401; internal endpoints such as `/api/menu/stock/deduct`: 404 |
 | Flow control | Sentinel flow rule on `placeOrder` (5 QPS by default) | A burst of orders: "The store is busy" (code 429); dashboard shows blocked QPS |
@@ -264,10 +266,11 @@ call needs `Authorization: Bearer <token>`. The gateway turns the token into `X-
 | GET | `/order/store` | any | Opening hours and whether the store is open now |
 | POST | `/order/place` | customer | `{items: [{drinkId, quantity, options?}], couponId?}` with options like `{"SIZE": "L", "MILK": "OAT"}` → aggregated order |
 | GET | `/order/my` | customer | Own orders, newest first |
-| GET | `/order/{orderNo}` | owner, barista | One order (others get 404) |
+| GET | `/order/{orderNo}` | owner, barista | One order (others get 404), with step times; while it waits at the bar also `progress: {ordersAhead, itemsAhead, waitMinutes}`. Only the owner gets the pickup code |
 | POST | `/order/pay/{orderNo}` | owner | Pay from the wallet; returns the pickup code |
 | POST | `/order/cancel/{orderNo}` | owner | Cancel an unpaid order; stock and coupon come back |
-| GET | `/order/queue` | barista | Paid, preparing and ready orders |
+| POST | `/order/refund/{orderNo}` | owner | Cancel a paid order the barista has not started; payment, coupon and stock come back |
+| GET | `/order/queue` | barista | Paid, preparing and ready orders, without pickup codes |
 | POST | `/order/prepare/{orderNo}`, `/order/ready/{orderNo}` | barista | Move an order forward |
 | POST | `/order/pickup/{orderNo}/{code}` | barista | Hand over; needs the customer's code |
 | GET | `/order/lb/port`, `/user/port`, `/order/port` | any | Load-balancing demo: which instance answered |
@@ -294,6 +297,8 @@ real HTTP statuses.
 | 1008 | Not allowed in the order's current status |
 | 1009 | Wrong pickup code |
 | 1010 | Option not offered for this item |
+| 1011 | Too late to refund: the barista has started the order |
+| 1012 | The customer cancelled this order and was refunded (barista side) |
 
 ## Business rules and order lifecycle
 
@@ -308,43 +313,57 @@ real HTTP statuses.
 | BR-07 | A frozen user cannot order |
 | BR-08 | Payment needs a wallet balance ≥ the pay amount |
 | BR-09 | An unpaid order is cancelled after 10 minutes; stock and coupon are restored |
-| BR-10 | Only unpaid (CREATED) orders can be cancelled by the customer |
-| BR-11 | A 4-digit pickup code is issued at payment, unique among active orders; pickup needs the matching code |
-| BR-12 | Stock and coupon are never restored twice for one order |
+| BR-10 | The customer can cancel an unpaid order, or a paid one until the barista starts it (full refund: payment, coupon, stock) |
+| BR-11 | A 4-digit pickup code is issued at payment, unique among active orders, and shown only to the customer; pickup needs the matching code |
+| BR-12 | Money, stock and coupon are never given back twice for one order |
 
 ```mermaid
 stateDiagram-v2
     [*] --> CREATED: place
     CREATED --> PAID: pay (wallet, pickup code)
     CREATED --> CANCELLED: cancel, or 10 min timeout
+    PAID --> REFUNDED: customer cancels before preparation
     PAID --> PREPARING: barista
     PREPARING --> READY: barista
     READY --> PICKED_UP: barista + pickup code
     PICKED_UP --> [*]
     CANCELLED --> [*]
+    REFUNDED --> [*]
 ```
 
 Every transition is one conditional update (`... SET status = 'PAID' WHERE order_no = ? AND status = 'CREATED'`),
-so a double click, two baristas or the timeout job racing a payment can never apply the same
-transition twice.
+so a double click, two baristas, the timeout job racing a payment, or a refund racing the barista's
+"Start preparing" can never apply two transitions from the same state: exactly one wins, the other
+changes nothing and gets an error. Each step stores its time (`pay_time`, `prepare_time`, `ready_time`,
+`pickup_time`, `refund_time`), shown on the customer's tracker.
+
+**After payment** the order page shows the place in the queue and a wait estimate: orders paid earlier
+that are not ready yet, and (items ahead + own items) × `atlas.order.prep-seconds-per-item` (90 s,
+changeable live in Nacos). When the order turns READY the customer gets a toast and a chime on any page,
+a browser notification if they allowed it, and a blinking tab title while the tab is in the background.
+The front end notices by polling (every 4 s while an order is at the bar).
 
 ## Testing
 
-**Unit tests, no infrastructure needed** (service-menu, 13 tests):
+**Unit tests, no infrastructure needed** (20 tests):
 
 - `StockConcurrencyTest` fires 20 parallel deductions at the 3 remaining Lattes and checks that exactly
   3 succeed and stock ends at 0. It also covers multi-cup orders, options sharing one stock, an order
   that fails on its second item deducting nothing, restore, and negative quantities.
 - `MenuPricingTest` checks pricing with options: defaults, surcharges adding up, options or groups an
   item does not offer (1010), items off sale, and the bilingual menu.
+- `OrderLifecycleTest` (service-order, other services mocked) checks that a refund gives back payment,
+  coupon and stock exactly once, that it is refused once the barista has started (1011), that a refund
+  racing "Start preparing" lets exactly one of them win (20 rounds), that staff never receive pickup
+  codes, and the queue position and wait estimate.
 
 ```bash
-mvn -pl service-menu -am test
+mvn -pl service-menu,service-order -am test
 ```
 
 **End-to-end, against the running system:** `scripts/demo.mjs` (Node, no dependencies) drives the
 system through the gateway like the front end does. It never pays or uses coupons, and cancels the
-orders it creates, so the data stays as it was.
+orders it creates, so the data stays as it was. (Refunds and the ready alert are shown in the browser.)
 
 ```bash
 node scripts/demo.mjs race      # 5 customers, 3 cups: 3 created, 2 sold out, stock 0 (AC-9)
@@ -383,7 +402,11 @@ to expect.
 - **Sentinel rules come from configuration** (`atlas.sentinel.*`, refreshable through Nacos). Rules
   added in the dashboard live only in the service's memory and are replaced on restart or the next Nacos change.
 - **The flow limit is per second per instance**, so a burst that crosses a second boundary lets a few more through.
-- **The barista queue API still returns the pickup code.** The UI never shows it; the API should drop it.
+- **Polling, not push.** The order page and the ready alert poll the order service. Server-sent events
+  through the gateway would cut the delay and the requests; polling keeps the stack simple and works
+  through every proxy.
+- **The wait estimate is deliberately simple**: one barista, the same time for every item. Good enough to
+  set expectations, and the time per item can be tuned live in Nacos.
 - **Spring Boot 3.0.2** is required by the course; IDEs flag some of its dependencies as vulnerable.
 
 ## Troubleshooting

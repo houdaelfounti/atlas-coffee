@@ -156,10 +156,13 @@ public class OrderServiceImpl implements OrderService {
     public OrderVO getDetail(String orderNo, Long userId, String role) {
         Order order = orderMapper.selectOne(new LambdaQueryWrapper<Order>().eq(Order::getOrderNo, orderNo));
         // Someone else's order answers "not found" rather than "forbidden", so order numbers can't be probed.
-        if (order == null || (!order.getUserId().equals(userId) && !ROLE_BARISTA.equals(role))) {
+        boolean owner = order != null && order.getUserId().equals(userId);
+        if (order == null || (!owner && !ROLE_BARISTA.equals(role))) {
             throw new BizException(ResultCode.NOT_FOUND, "Order not found");
         }
-        return assembler.toVO(order);
+        // Only the customer sees the pickup code: staff must be shown it at the counter (BR-11).
+        OrderVO vo = assembler.toVO(order);
+        return owner ? vo : vo.withoutPickupCode();
     }
 
     // ---------------------------------------------------------------- rules

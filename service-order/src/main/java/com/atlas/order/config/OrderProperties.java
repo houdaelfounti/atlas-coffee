@@ -18,4 +18,10 @@ public class OrderProperties {
 
     /** BR-03: at most this many items per order. */
     private int maxCupsPerOrder = 20;
+
+    /**
+     * Seconds the bar needs per item, for the customer's wait estimate: (items ahead + own items) x this.
+     * Refreshable from Nacos Config.
+     */
+    private int prepSecondsPerItem = 90;
 }
