@@ -1,6 +1,6 @@
 # Demo recording script
 
-Target length about 7 minutes (the brief allows 5 to 8). Everything shown is the real system; the
+Target length about 7.5 minutes (the brief allows 5 to 8); trim scene 5 or 7 if you run long. Everything shown is the real system; the
 only helper is `scripts/demo.mjs`, which calls the same gateway API as the front end.
 "Say" lines are suggestions; keep them short and let the screen do the work.
 
@@ -11,7 +11,7 @@ Do this about 15 minutes before, then do one dry run and reset again.
 1. **Infrastructure:** `docker compose up -d`, then `docker compose ps`: mysql, redis and nacos are `healthy`, sentinel is up.
 2. **Nacos config:** in the Nacos console, `service-order.yaml` has the hours you want to start with
    (08 to 22 in the daytime; 0 to 24 if you record after 22:00 Shanghai time). If it is missing, run `nacos/publish.sh`.
-3. **Fresh start of the services**, so the in-memory menu has Latte M stock 3 and no old orders:
+3. **Fresh start of the services**, so the in-memory menu has 3 Lattes and no old orders:
    service-user (8071), a **second service-user on 8072**, service-menu, service-order, api-gateway.
    Start service-order **without** any `--atlas.store.*` arguments, or the Nacos change in scene 8 does nothing.
 4. **Reset the shared data:**
@@ -37,15 +37,15 @@ Do this about 15 minutes before, then do one dry run and reset again.
 |---|---|---|---|
 | 1 | 0:00 | Architecture | |
 | 2 | 0:20 | Registry | Nacos discovery |
-| 3 | 0:45 | Ordering flow in the browser | Gateway, cross-service order |
-| 4 | 2:45 | Gateway security | JWT, hidden internal endpoints |
-| 5 | 3:05 | Load balancing | LoadBalancer + Feign |
-| 6 | 3:30 | Concurrency | Atomic stock |
-| 7 | 4:00 | Cache | Redis |
-| 8 | 4:30 | Flow control | Sentinel flow rule |
-| 9 | 5:15 | Circuit breaker and fallback | Sentinel degrade rule |
-| 10 | 6:15 | Live configuration | Nacos Config |
-| 11 | 7:00 | Wrap-up | |
+| 3 | 0:45 | Ordering flow in the browser, options, 中文 | Gateway, cross-service order |
+| 4 | 3:15 | Gateway security | JWT, hidden internal endpoints |
+| 5 | 3:35 | Load balancing | LoadBalancer + Feign |
+| 6 | 4:00 | Concurrency | Atomic stock |
+| 7 | 4:30 | Cache | Redis |
+| 8 | 5:00 | Flow control | Sentinel flow rule |
+| 9 | 5:45 | Circuit breaker and fallback | Sentinel degrade rule |
+| 10 | 6:45 | Live configuration | Nacos Config |
+| 11 | 7:30 | Wrap-up | |
 
 ### 1. Architecture (20 s)
 
@@ -61,27 +61,36 @@ Open service-user's details: **two instances, 8071 and 8072**.
 
 > Say: "Every service registers in Nacos by name. Services find each other here, never by address."
 
-### 3. Ordering flow (2 min)
+### 3. Ordering flow (2.5 min)
 
 Window A:
 
-1. Log in as **alice** (demo chip). Point at the open/closed badge, the wallet ¥200,
-   "Only 3 left" on Latte, Cold Brew **sold out**, Caramel Macchiato **not on sale**.
-2. Add **Latte M × 2** and **Americano M × 1**. Open the coupon list: OLD5 is expired and BIG30 needs
-   ¥200, so only **WELCOME10** can be picked. Total ¥68.
-3. **Place order.** The order page is one aggregated answer from three services: items and prices
-   from the menu, the coupon from the user service, the order itself. Point at the 10-minute pay countdown.
+1. Log in as **alice** (demo chip). Point at the open/closed badge, the wallet ¥200, the category
+   rail, "Only 3 left" on Latte, Cold Brew **sold out**, Caramel Macchiato **not on sale**.
+2. **Latte > Choose.** Pick **Large** (+¥4) and **Oat milk** (+¥3): the price moves to ¥35. Pick
+   **Hot**: the picture turns into a paper cup. Quantity **2**, **Add to order** (¥70).
+3. **Americano > Choose**, keep the defaults, **Add** (¥22). Open the coupon list: OLD5 is expired and
+   BIG30 needs ¥200, so only **WELCOME10** can be picked. Total ¥82.
+4. **Place order.** The order page is one aggregated answer from three services: items, options and
+   prices from the menu, the coupon from the user service, the order itself. Point at the options under
+   each line and the 10-minute pay countdown.
 
-   > Say: "One click crossed three services: user status, server-side prices, coupon check, an atomic
-   > stock deduction and the coupon use. If any step fails, the earlier ones are undone in reverse order."
+   > Say: "One click crossed three services: user status, server-side prices including every option,
+   > coupon check, an atomic stock deduction and the coupon use. If any step fails, the earlier ones are
+   > undone in reverse order."
 
-4. **Pay ¥68.** Wallet chip 200 → **132**, the **pickup code** appears.
+5. **Click 中文** in the header: the whole page, the drink names and the options switch at once
+   (拿铁 · 大杯 / 热 / 燕麦奶). Switch back to **EN**.
+
+   > Say: "The menu service sends every text in both languages, so switching needs no new request."
+
+6. **Pay ¥82.** Wallet chip 200 → **118**, the **pickup code** appears.
 
 Window B:
 
-5. Log in as **barista**. The order is in "To prepare", **without** the pickup code.
-6. **Start preparing.** Switch to window A: within 4 s the tracker moves to Preparing (polling).
-7. **Mark ready.** Type a wrong code (1111): "Wrong pickup code". Type alice's code: handed over.
+7. Log in as **barista**. The order is in "To prepare" with the options on the ticket, **without** the pickup code.
+8. **Start preparing.** Switch to window A: within 4 s the tracker moves to Preparing (polling).
+9. **Mark ready.** Type a wrong code (1111): "Wrong pickup code". Type alice's code: handed over.
    Window A shows **Picked up**.
 
 Optional (15 s): log in as **charlie** in window A and order anything: "This account is frozen".
@@ -110,7 +119,7 @@ service-user's port alternates **8071 / 8072**. The service-order log shows `LB 
 node scripts/demo.mjs race
 ```
 
-After scene 3 only **1** Latte M is left, so 5 simultaneous customers give **1 created, 4 sold out**,
+After scene 3 only **1** Latte is left, so 5 simultaneous customers give **1 created, 4 sold out**,
 stock 0, three PASS lines; the test orders are cancelled and the cup comes back.
 
 > Say: "Stock is changed by one conditional UPDATE, so the database decides who gets the last cup.

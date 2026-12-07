@@ -1,207 +1,287 @@
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { api } from '../api'
-import { money, toDate } from '../format'
+import { errorMessage, loc, locOther } from '../i18n'
+import { money, optionsSummary, storeHours, toDate } from '../format'
 import { toast, toastError } from '../toast'
+import { addLine, cart, cartCount, cartSubtotal, clearCart, quantityOf, removeOne } from '../cart'
+import { artTemp, chosenOptions, defaultSelection, hasSurcharges, indexGroups, unitPrice } from '../menuModel'
+import DrinkArt from '../components/DrinkArt.vue'
+import OptionSheet from '../components/OptionSheet.vue'
 
-// BR-03, also enforced by the order service
-const MAX_PER_LINE = 10
+// BR-03, also enforced by the order service: per item (all options together) and per order.
+const MAX_PER_ITEM = 10
 const MAX_PER_ORDER = 20
-const SIZE_ORDER = { S: 0, M: 1, L: 2 }
-const CATEGORY_ICON = { Classic: '☕', Cold: '🧊', Tea: '🍵' }
+const PAY_MINUTES = 10
 
 const router = useRouter()
+const { t } = useI18n()
 
 const loading = ref(true)
 const loadError = ref('')
-const drinks = ref([])
+const menu = ref({ categories: [], optionGroups: [], drinks: [] })
 const store = ref(null)
 const coupons = ref([])
-
-const selectedSize = reactive({}) // drink name -> chosen row id
-const cart = ref([]) // [{ drink (menu row), quantity }]
 const couponId = ref(null)
 const placing = ref(false)
+const sheetDrink = ref(null)
+const activeCategory = ref('')
+const cartPanel = ref(null)
 
 async function load() {
   loading.value = true
   loadError.value = ''
   try {
     // Three services behind one gateway, in parallel. The store status and coupons are optional.
-    const [menu, storeStatus, myCoupons] = await Promise.all([
+    const [menuData, storeStatus, myCoupons] = await Promise.all([
       api.drinks(),
       api.store().catch(() => null),
       api.myCoupons().catch(() => []),
     ])
-    drinks.value = menu
+    menu.value = menuData
     store.value = storeStatus
     coupons.value = myCoupons
   } catch (e) {
-    loadError.value = e.message
+    loadError.value = errorMessage(e)
   } finally {
     loading.value = false
   }
+  await nextTick()
+  observeSections()
 }
 
 onMounted(load)
 
-function available(row) {
-  return row.onSale && row.stock > 0
+const groups = computed(() => indexGroups(menu.value.optionGroups))
+
+const sections = computed(() =>
+  menu.value.categories
+    .map((c) => ({ ...c, drinks: menu.value.drinks.filter((d) => d.category === c.code) }))
+    .filter((s) => s.drinks.length),
+)
+
+// ---------------------------------------------------------------- category rail (scroll spy)
+
+// The active category is the last one whose heading has scrolled under the top bar; at the very bottom
+// of the page it is the last one (short final sections never reach the top).
+let followUntil = 0
+let frame = 0
+
+function updateActive() {
+  frame = 0
+  if (Date.now() < followUntil) return
+  const sectionsOnPage = [...document.querySelectorAll('[data-category]')]
+  if (!sectionsOnPage.length) return
+  const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4
+  let current = sectionsOnPage[0]
+  for (const el of sectionsOnPage) {
+    if (el.getBoundingClientRect().top <= 140) current = el
+  }
+  if (atBottom) current = sectionsOnPage[sectionsOnPage.length - 1]
+  activeCategory.value = current.dataset.category
 }
 
-// Each size is its own menu row; show one card per drink with its sizes, grouped by category.
-const categories = computed(() => {
-  const byCategory = new Map()
-  for (const row of drinks.value) {
-    if (!byCategory.has(row.category)) byCategory.set(row.category, new Map())
-    const byName = byCategory.get(row.category)
-    if (!byName.has(row.name)) byName.set(row.name, { name: row.name, description: row.description, sizes: [] })
-    byName.get(row.name).sizes.push(row)
-  }
-  return [...byCategory.entries()].map(([category, byName]) => ({
-    category,
-    icon: CATEGORY_ICON[category] || '☕',
-    drinks: [...byName.values()].map((d) => ({
-      ...d,
-      sizes: d.sizes.sort((a, b) => (SIZE_ORDER[a.size] ?? 9) - (SIZE_ORDER[b.size] ?? 9)),
-    })),
-  }))
+function onScroll() {
+  if (!frame) frame = requestAnimationFrame(updateActive)
+}
+
+function observeSections() {
+  window.removeEventListener('scroll', onScroll)
+  window.addEventListener('scroll', onScroll, { passive: true })
+  updateActive()
+}
+
+onBeforeUnmount(() => {
+  window.removeEventListener('scroll', onScroll)
+  cancelAnimationFrame(frame)
 })
 
-function chosenRow(drink) {
-  const id = selectedSize[drink.name]
-  return drink.sizes.find((r) => r.id === id) || drink.sizes.find(available) || drink.sizes[0]
+function goTo(code) {
+  activeCategory.value = code
+  // Keep the clicked category highlighted while the smooth scroll runs.
+  followUntil = Date.now() + 800
+  document.getElementById(`category-${code}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
-function rowLabel(row) {
-  if (!row.onSale) return 'Not on sale today'
-  if (row.stock <= 0) return 'Sold out'
-  if (row.stock <= 5) return `Only ${row.stock} left`
+// ---------------------------------------------------------------- items
+
+function available(drink) {
+  return drink.onSale && drink.stock > 0
+}
+
+function stockNote(drink) {
+  if (!drink.onSale) return t('menu.offSale')
+  if (drink.stock <= 0) return t('menu.soldOut')
+  if (drink.stock <= 5) return t('menu.fewLeft', { n: drink.stock })
   return ''
 }
 
-const cartCups = computed(() => cart.value.reduce((n, l) => n + l.quantity, 0))
-const subtotal = computed(() => cart.value.reduce((sum, l) => sum + Number(l.drink.price) * l.quantity, 0))
-
-function add(row) {
-  const line = cart.value.find((l) => l.drink.id === row.id)
-  if (cartCups.value >= MAX_PER_ORDER) {
-    toast(`At most ${MAX_PER_ORDER} cups per order`, 'warn')
-    return
-  }
-  if (line) {
-    if (line.quantity >= MAX_PER_LINE) {
-      toast(`At most ${MAX_PER_LINE} cups of the same drink`, 'warn')
-      return
-    }
-    line.quantity++
-  } else {
-    cart.value.push({ drink: row, quantity: 1 })
-  }
+function priceLabel(drink) {
+  return hasSurcharges(drink, groups.value) ? t('menu.from', { price: money(drink.price) }) : money(drink.price)
 }
 
-function change(line, delta) {
-  if (delta > 0) {
-    add(line.drink)
+/** Why `quantity` more of this item cannot be added, or '' if it can. The server checks again. */
+function addProblem(drink, quantity) {
+  const inCart = quantityOf(drink.id)
+  if (inCart + quantity > drink.stock) return t('cart.onlyLeft', { n: drink.stock, name: loc(drink.name) })
+  if (inCart + quantity > MAX_PER_ITEM) return t('cart.limitItem', { n: MAX_PER_ITEM })
+  if (cartCount.value + quantity > MAX_PER_ORDER) return t('cart.limitOrder', { n: MAX_PER_ORDER })
+  return ''
+}
+
+function add(drink, { selection, chosen, unitPrice: price, quantity }) {
+  const problem = addProblem(drink, quantity)
+  if (problem) {
+    toast(problem, 'warn')
+    return false
+  }
+  addLine({ drink, selection, chosen, unitPrice: price, quantity })
+  return true
+}
+
+/** Items with options open the sheet; bakery goes straight into the cart. */
+function choose(drink) {
+  if (drink.options.length) {
+    sheetDrink.value = drink
     return
   }
-  line.quantity--
-  if (line.quantity <= 0) cart.value = cart.value.filter((l) => l !== line)
+  const selection = defaultSelection(drink)
+  add(drink, {
+    selection,
+    chosen: chosenOptions(drink, selection, groups.value),
+    unitPrice: unitPrice(drink, selection, groups.value),
+    quantity: 1,
+  })
 }
+
+function addFromSheet(payload) {
+  if (add(sheetDrink.value, payload)) sheetDrink.value = null
+}
+
+function more(line) {
+  add(line.drink, { ...line, quantity: 1 })
+}
+
+// ---------------------------------------------------------------- coupon and totals
 
 // A coupon is offered only when the server would accept it (BR-05); the server checks again anyway.
 function couponProblem(c) {
-  if (c.status !== 'UNUSED') return 'already used'
-  if (toDate(c.expireTime) < new Date()) return 'expired'
-  if (subtotal.value < Number(c.minSpend)) return `needs ${money(c.minSpend)}`
+  if (c.status !== 'UNUSED') return t('cart.couponUsed')
+  if (toDate(c.expireTime) < new Date()) return t('cart.couponExpired')
+  if (cartSubtotal.value < Number(c.minSpend)) return t('cart.couponNeeds', { amount: money(c.minSpend) })
   return ''
+}
+
+function couponLabel(c) {
+  const text = t('cart.couponOption', { code: c.code, discount: money(c.discountAmount), min: money(c.minSpend) })
+  const problem = couponProblem(c)
+  return problem ? `${text} (${problem})` : text
 }
 
 const selectedCoupon = computed(() => coupons.value.find((c) => c.id === couponId.value) || null)
 
-watch(subtotal, () => {
+watch(cartSubtotal, () => {
   if (selectedCoupon.value && couponProblem(selectedCoupon.value)) couponId.value = null
 })
 
-const discount = computed(() => (selectedCoupon.value ? Math.min(Number(selectedCoupon.value.discountAmount), subtotal.value) : 0))
-const estimatedTotal = computed(() => Math.max(subtotal.value - discount.value, 0))
+const discount = computed(() =>
+  selectedCoupon.value ? Math.min(Number(selectedCoupon.value.discountAmount), cartSubtotal.value) : 0,
+)
+const estimatedTotal = computed(() => Math.max(cartSubtotal.value - discount.value, 0))
 const storeClosed = computed(() => store.value && !store.value.openNow)
 
 async function placeOrder() {
   placing.value = true
   try {
-    const items = cart.value.map((l) => ({ drinkId: l.drink.id, size: l.drink.size, quantity: l.quantity }))
+    const items = cart.lines.map((l) => ({ drinkId: l.drink.id, quantity: l.quantity, options: l.selection }))
     const result = await api.placeOrder(items, couponId.value)
-    cart.value = []
+    clearCart()
     couponId.value = null
-    toast('Order placed. Pay within 10 minutes to confirm it.', 'success')
+    toast(t('cart.placed', { minutes: PAY_MINUTES }), 'success')
     router.push(`/orders/${result.order.orderNo}`)
   } catch (e) {
     toastError(e)
-    // Stock or the store status may have changed: show the current menu.
-    if ([1002, 1003, 1004].includes(e.code)) load()
+    // Stock, options or the store status may have changed: show the current menu.
+    if ([1002, 1003, 1004, 1010].includes(e.code)) load()
   } finally {
     placing.value = false
   }
+}
+
+function showCart() {
+  cartPanel.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 </script>
 
 <template>
   <div class="menu-page">
+    <nav v-if="sections.length" class="category-rail" :aria-label="t('menu.categories')">
+      <button
+        v-for="s in sections"
+        :key="s.code"
+        type="button"
+        :class="{ active: activeCategory === s.code }"
+        :aria-current="activeCategory === s.code ? 'true' : undefined"
+        @click="goTo(s.code)"
+      >
+        {{ loc(s.name) }}
+      </button>
+    </nav>
+
     <section class="menu-main">
       <div class="page-head">
-        <h1>Menu</h1>
+        <h1>{{ t('menu.title') }}</h1>
         <p v-if="store" class="store-status" :class="store.openNow ? 'open' : 'closed'">
           <span class="dot"></span>
-          {{ store.openNow ? 'Open now' : 'Closed' }} · {{ store.hours }}
+          {{ store.openNow ? t('store.open') : t('store.closed') }} · {{ storeHours(store) }}
         </p>
       </div>
 
-      <p v-if="storeClosed" class="notice notice-warn">
-        The store is closed. Orders are accepted from {{ store.hours }} (Shanghai time).
-      </p>
+      <p v-if="storeClosed" class="notice notice-warn">{{ t('store.closedNotice', { hours: storeHours(store) }) }}</p>
 
-      <div v-if="loading" class="drink-grid">
-        <div v-for="n in 6" :key="n" class="card drink-card skeleton"></div>
+      <div v-if="loading" class="product-grid">
+        <div v-for="n in 6" :key="n" class="card product skeleton"></div>
       </div>
 
       <div v-else-if="loadError" class="card empty">
         <p>{{ loadError }}</p>
-        <button class="btn btn-primary" @click="load">Try again</button>
+        <button class="btn btn-primary" @click="load">{{ t('app.tryAgain') }}</button>
       </div>
 
       <template v-else>
-        <section v-for="group in categories" :key="group.category" class="category">
-          <h2>{{ group.category }}</h2>
-          <div class="drink-grid">
-            <article
-              v-for="drink in group.drinks"
-              :key="drink.name"
-              class="card drink-card"
-              :class="{ unavailable: !available(chosenRow(drink)) }"
-            >
-              <div class="drink-icon" aria-hidden="true">{{ group.icon }}</div>
-              <div class="drink-body">
-                <h3>{{ drink.name }}</h3>
-                <p class="muted small">{{ drink.description }}</p>
-                <div class="sizes">
-                  <button
-                    v-for="row in drink.sizes"
-                    :key="row.id"
-                    type="button"
-                    class="size"
-                    :class="{ active: chosenRow(drink).id === row.id }"
-                    :disabled="!available(row)"
-                    @click="selectedSize[drink.name] = row.id"
-                  >
-                    {{ row.size }} · {{ money(row.price) }}
-                  </button>
+        <section
+          v-for="s in sections"
+          :id="`category-${s.code}`"
+          :key="s.code"
+          :data-category="s.code"
+          class="category"
+        >
+          <h2>{{ loc(s.name) }}</h2>
+          <div class="product-grid">
+            <article v-for="d in s.drinks" :key="d.id" class="card product" :class="{ unavailable: !available(d) }">
+              <DrinkArt :art="d.image" :temp="artTemp(d)" :size="76" />
+              <div class="product-body">
+                <div class="product-title">
+                  <h3>{{ loc(d.name) }}</h3>
+                  <span v-for="tag in d.tags" :key="tag" class="tag" :class="`tag-${tag.toLowerCase()}`">
+                    {{ t(`menu.tags.${tag}`) }}
+                  </span>
                 </div>
-                <div class="drink-foot">
-                  <span class="stock-note" :class="{ warn: rowLabel(chosenRow(drink)) }">{{ rowLabel(chosenRow(drink)) }}</span>
-                  <button class="btn btn-primary btn-sm" :disabled="!available(chosenRow(drink))" @click="add(chosenRow(drink))">
-                    Add
+                <p v-if="locOther(d.name)" class="alt-name">{{ locOther(d.name) }}</p>
+                <p class="product-desc">{{ loc(d.description) }}</p>
+                <div class="product-foot">
+                  <span class="price">{{ priceLabel(d) }}</span>
+                  <span v-if="stockNote(d)" class="stock-note" :class="{ warn: available(d) }">{{ stockNote(d) }}</span>
+                  <button
+                    type="button"
+                    class="btn btn-primary btn-sm product-add"
+                    :disabled="!available(d) || placing"
+                    @click="choose(d)"
+                  >
+                    {{ d.options.length ? t('menu.choose') : t('menu.add') }}
+                    <span v-if="quantityOf(d.id)" class="in-cart">{{ quantityOf(d.id) }}</span>
                   </button>
                 </div>
               </div>
@@ -211,45 +291,61 @@ async function placeOrder() {
       </template>
     </section>
 
-    <aside class="cart card">
-      <h2>Your order</h2>
+    <aside ref="cartPanel" class="cart card">
+      <div class="cart-head">
+        <h2>{{ t('cart.title') }}</h2>
+        <button v-if="cart.lines.length" type="button" class="link-btn" @click="clearCart">{{ t('cart.clear') }}</button>
+      </div>
 
-      <p v-if="!cart.length" class="muted">Nothing yet. Add a drink from the menu.</p>
+      <p v-if="!cart.lines.length" class="muted">{{ t('cart.empty') }}</p>
 
       <ul v-else class="cart-lines">
-        <li v-for="line in cart" :key="line.drink.id">
-          <div>
-            <strong>{{ line.drink.name }}</strong> <span class="muted">{{ line.drink.size }}</span>
-            <div class="muted small">{{ money(line.drink.price) }} each</div>
+        <li v-for="line in cart.lines" :key="line.key">
+          <div class="cart-line-text">
+            <strong>{{ loc(line.drink.name) }}</strong>
+            <div v-if="line.chosen.length" class="muted small">{{ optionsSummary(line.chosen) }}</div>
+            <div class="muted small">{{ t('cart.each', { price: money(line.unitPrice) }) }}</div>
           </div>
           <div class="stepper">
-            <button type="button" aria-label="One less" @click="change(line, -1)">−</button>
+            <button type="button" aria-label="−1" @click="removeOne(line)">−</button>
             <span>{{ line.quantity }}</span>
-            <button type="button" aria-label="One more" @click="change(line, 1)">+</button>
+            <button type="button" aria-label="+1" @click="more(line)">+</button>
           </div>
         </li>
       </ul>
 
       <label v-if="coupons.length" class="coupon">
-        Coupon
-        <select v-model="couponId" :disabled="!cart.length">
-          <option :value="null">No coupon</option>
-          <option v-for="c in coupons" :key="c.id" :value="c.id" :disabled="!!couponProblem(c)">
-            {{ c.code }} · {{ money(c.discountAmount) }} off from {{ money(c.minSpend) }}{{ couponProblem(c) ? ` (${couponProblem(c)})` : '' }}
-          </option>
+        {{ t('cart.coupon') }}
+        <select v-model="couponId" :disabled="!cart.lines.length">
+          <option :value="null">{{ t('cart.noCoupon') }}</option>
+          <option v-for="c in coupons" :key="c.id" :value="c.id" :disabled="!!couponProblem(c)">{{ couponLabel(c) }}</option>
         </select>
       </label>
 
       <dl class="totals">
-        <div><dt>Subtotal</dt><dd>{{ money(subtotal) }}</dd></div>
-        <div v-if="discount"><dt>Coupon</dt><dd>−{{ money(discount) }}</dd></div>
-        <div class="total"><dt>Total</dt><dd>{{ money(estimatedTotal) }}</dd></div>
+        <div><dt>{{ t('cart.subtotal') }}</dt><dd>{{ money(cartSubtotal) }}</dd></div>
+        <div v-if="discount"><dt>{{ t('cart.discount') }}</dt><dd>−{{ money(discount) }}</dd></div>
+        <div class="total"><dt>{{ t('cart.total') }}</dt><dd>{{ money(estimatedTotal) }}</dd></div>
       </dl>
-      <p class="muted small">Prices and stock are confirmed by the store when you place the order.</p>
+      <p class="muted small">{{ t('cart.note') }}</p>
 
-      <button class="btn btn-primary btn-block" :disabled="!cart.length || placing || storeClosed" @click="placeOrder">
-        {{ placing ? 'Placing order…' : storeClosed ? 'Store closed' : `Place order · ${money(estimatedTotal)}` }}
+      <button class="btn btn-primary btn-block" :disabled="!cart.lines.length || placing || storeClosed" @click="placeOrder">
+        {{ placing ? t('cart.placing') : storeClosed ? t('cart.storeClosed') : t('cart.place', { total: money(estimatedTotal) }) }}
       </button>
     </aside>
+
+    <div v-if="cartCount" class="cart-bar">
+      <span>{{ t('cart.items', cartCount) }} · <strong>{{ money(estimatedTotal) }}</strong></span>
+      <button type="button" class="btn btn-primary btn-sm" @click="showCart">{{ t('cart.checkout') }}</button>
+    </div>
+
+    <OptionSheet
+      v-if="sheetDrink"
+      :drink="sheetDrink"
+      :groups="groups"
+      :max-quantity="MAX_PER_ITEM"
+      @add="addFromSheet"
+      @close="sheetDrink = null"
+    />
   </div>
 </template>

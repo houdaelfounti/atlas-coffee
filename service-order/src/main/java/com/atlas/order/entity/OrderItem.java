@@ -18,10 +18,13 @@ public class OrderItem {
 
     private Long drinkId;
 
-    /** Snapshot of drink name and price at order time (SRS 9 notes). */
+    /** Snapshot of the name, options and price at order time (SRS 9 notes): later menu changes don't alter it. */
     private String drinkName;
 
-    private String size;
+    private String drinkNameZh;
+
+    /** JSON list of {@link com.atlas.common.dto.PricedOption}, read back by OrderAssembler. */
+    private String options;
 
     private BigDecimal price;
 

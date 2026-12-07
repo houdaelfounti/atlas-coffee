@@ -3,6 +3,7 @@ import App from './App.vue'
 import router from './router'
 import { setUnauthorizedHandler } from './api/http'
 import { clearSession } from './session'
+import { i18n } from './i18n'
 import './styles.css'
 
 // HTTP 401 from the gateway: the token is missing, forged or expired. Drop it and go back to login.
@@ -14,4 +15,4 @@ setUnauthorizedHandler(() => {
   }
 })
 
-createApp(App).use(router).mount('#app')
+createApp(App).use(router).use(i18n).mount('#app')

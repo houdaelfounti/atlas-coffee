@@ -1,8 +1,12 @@
 <script setup>
 import { onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { api } from '../api'
+import { errorMessage } from '../i18n'
 import { dateTime, itemsSummary, money, shortNo } from '../format'
 import StatusBadge from '../components/StatusBadge.vue'
+
+const { t } = useI18n()
 
 const loading = ref(true)
 const error = ref('')
@@ -14,7 +18,7 @@ async function load() {
   try {
     orders.value = await api.myOrders()
   } catch (e) {
-    error.value = e.message
+    error.value = errorMessage(e)
   } finally {
     loading.value = false
   }
@@ -26,8 +30,8 @@ onMounted(load)
 <template>
   <section class="narrow">
     <div class="page-head">
-      <h1>My orders</h1>
-      <button class="btn btn-ghost btn-sm" :disabled="loading" @click="load">Refresh</button>
+      <h1>{{ t('orders.title') }}</h1>
+      <button class="btn btn-ghost btn-sm" :disabled="loading" @click="load">{{ t('app.refresh') }}</button>
     </div>
 
     <div v-if="loading" class="stack">
@@ -36,12 +40,12 @@ onMounted(load)
 
     <div v-else-if="error" class="card empty">
       <p>{{ error }}</p>
-      <button class="btn btn-primary" @click="load">Try again</button>
+      <button class="btn btn-primary" @click="load">{{ t('app.tryAgain') }}</button>
     </div>
 
     <div v-else-if="!orders.length" class="card empty">
-      <p>No orders yet.</p>
-      <RouterLink to="/menu" class="btn btn-primary">Browse the menu</RouterLink>
+      <p>{{ t('orders.empty') }}</p>
+      <RouterLink to="/menu" class="btn btn-primary">{{ t('orders.browse') }}</RouterLink>
     </div>
 
     <div v-else class="stack">
@@ -55,7 +59,7 @@ onMounted(load)
         </div>
         <div class="order-row-side">
           <strong>{{ money(o.payAmount) }}</strong>
-          <span v-if="o.pickupCode" class="code-chip">Code {{ o.pickupCode }}</span>
+          <span v-if="o.pickupCode" class="code-chip">{{ t('orders.code', { code: o.pickupCode }) }}</span>
         </div>
       </RouterLink>
     </div>

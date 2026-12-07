@@ -1,6 +1,15 @@
+import { loc, localeTag } from './i18n'
+
 export function money(value) {
   const n = Number(value ?? 0)
   return `¥${n.toFixed(2)}`
+}
+
+/** Surcharge of an option, e.g. "+¥4"; empty when it is free. */
+export function surcharge(value) {
+  const n = Number(value ?? 0)
+  if (!n) return ''
+  return `+¥${Number.isInteger(n) ? n : n.toFixed(2)}`
 }
 
 /** The order service sends LocalDateTime without a zone ("2026-12-07T00:12:17"): read as local time. */
@@ -10,12 +19,12 @@ export function toDate(value) {
 
 export function time(value) {
   const d = toDate(value)
-  return d ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''
+  return d ? d.toLocaleTimeString(localeTag(), { hour: '2-digit', minute: '2-digit' }) : ''
 }
 
 export function dateTime(value) {
   const d = toDate(value)
-  return d ? d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''
+  return d ? d.toLocaleString(localeTag(), { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''
 }
 
 /** mm:ss until `deadline`, or null once it has passed. */
@@ -29,22 +38,36 @@ export function countdown(deadline, now) {
   return `${m}:${s}`
 }
 
+/** "08:00–22:00" from the store status, the same in both languages. */
+export function storeHours(store) {
+  if (!store) return ''
+  const hh = (h) => `${String(h).padStart(2, '0')}:00`
+  return `${hh(store.openHour)}–${hh(store.closeHour)}`
+}
+
 /** Last digits of the long order number, as a barista would call it out. */
 export function shortNo(orderNo) {
   return orderNo ? `#${String(orderNo).slice(-6)}` : ''
 }
 
-export const STATUS = {
-  CREATED: { label: 'Awaiting payment', tone: 'warn' },
-  PAID: { label: 'Paid', tone: 'info' },
-  PREPARING: { label: 'Preparing', tone: 'info' },
-  READY: { label: 'Ready for pickup', tone: 'success' },
-  PICKED_UP: { label: 'Picked up', tone: 'muted' },
-  CANCELLED: { label: 'Cancelled', tone: 'muted' },
+/** Badge colour per order status; the label is translated (status.* messages). */
+export const STATUS_TONE = {
+  CREATED: 'warn',
+  PAID: 'info',
+  PREPARING: 'info',
+  READY: 'success',
+  PICKED_UP: 'muted',
+  CANCELLED: 'muted',
 }
 
 export const ACTIVE_STATUSES = ['CREATED', 'PAID', 'PREPARING', 'READY']
 
+/** "Large / Iced / Oat milk", like the label on the cup. Works for order lines ({ name }) and option values. */
+export function optionsSummary(options = []) {
+  return options.map((o) => loc(o.name)).filter(Boolean).join(' / ')
+}
+
+/** One line per order for lists: "Latte ×2, Americano ×1". */
 export function itemsSummary(items = []) {
-  return items.map((i) => `${i.drinkName} ${i.size} ×${i.quantity}`).join(', ')
+  return items.map((i) => `${loc(i.drinkName)} ×${i.quantity}`).join(', ')
 }

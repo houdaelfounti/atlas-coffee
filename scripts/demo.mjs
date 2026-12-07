@@ -2,7 +2,7 @@
 // Atlas Coffee: demo and test driver. Talks to the running system through the API gateway only,
 // exactly like the front end, so every governance effect it shows is the real one.
 //
-//   node scripts/demo.mjs race [buyers]     AC-9   parallel orders for the last cups of Latte M: never oversold
+//   node scripts/demo.mjs race [buyers]     AC-9   parallel orders for the last Lattes: never oversold
 //   node scripts/demo.mjs burst [requests]  AC-10  parallel orders above the Sentinel QPS: "The store is busy"
 //   node scripts/demo.mjs breaker [orders]  AC-11  orders one by one while service-menu is stopped: fallback, then circuit open
 //   node scripts/demo.mjs lb [calls]        AC-12  service-order -> service-user through the load balancer: ports alternate
@@ -22,8 +22,9 @@ const USER = process.env.ATLAS_USER || 'alice'
 const PASSWORD = process.env.ATLAS_PASSWORD || '123456'
 const REDIS_DB = process.env.REDIS_DB || '0'
 
-const LATTE_M = 1
-const AMERICANO_M = 3
+// Seed menu ids (service-menu data.sql). Orders use each item's default options (Medium, Iced, ...).
+const LATTE = 1
+const AMERICANO = 3
 
 const args = process.argv.slice(2)
 const keep = args.includes('--keep')
@@ -63,7 +64,7 @@ async function login() {
 }
 
 const placeOrder = (token, drinkId, quantity = 1) =>
-  call('POST', '/order/place', { token, body: { items: [{ drinkId, size: 'M', quantity }] } })
+  call('POST', '/order/place', { token, body: { items: [{ drinkId, quantity }] } })
 
 async function stockOf(token, drinkId) {
   const r = await call('GET', `/menu/drink/${drinkId}`, { token })
@@ -129,15 +130,15 @@ async function cleanUp(token, orderNos) {
 async function race() {
   const buyers = count(5)
   const token = await login()
-  evictCache(LATTE_M)
-  const before = await stockOf(token, LATTE_M)
-  console.log(`Latte M has ${before} cup(s) left. ${buyers} customers order 1 cup each at the same moment...\n`)
+  evictCache(LATTE)
+  const before = await stockOf(token, LATTE)
+  console.log(`Latte has ${before} cup(s) left. ${buyers} customers order 1 cup each at the same moment...\n`)
 
-  const results = await Promise.all(Array.from({ length: buyers }, () => placeOrder(token, LATTE_M)))
+  const results = await Promise.all(Array.from({ length: buyers }, () => placeOrder(token, LATTE)))
   tally(results)
 
   const orders = created(results)
-  const after = await stockOf(token, LATTE_M)
+  const after = await stockOf(token, LATTE)
   console.log(`\nStock after: ${after}`)
   check(after >= 0, 'stock never negative')
   check(orders.length <= before, `no more orders than cups (${orders.length} orders for ${before} cups)`)
@@ -147,14 +148,14 @@ async function race() {
   }
 
   await cleanUp(token, orders)
-  if (!keep && orders.length) console.log(`Stock back to ${await stockOf(token, LATTE_M)}.`)
+  if (!keep && orders.length) console.log(`Stock back to ${await stockOf(token, LATTE)}.`)
 }
 
 async function burst() {
   const requests = count(10)
   const token = await login()
   console.log(`${requests} orders for an Americano at the same moment (Sentinel rule "placeOrder" allows place-order-qps per second)...\n`)
-  const results = await Promise.all(Array.from({ length: requests }, () => placeOrder(token, AMERICANO_M)))
+  const results = await Promise.all(Array.from({ length: requests }, () => placeOrder(token, AMERICANO)))
   tally(results)
   console.log('\nSentinel Dashboard (http://localhost:8858) > service-order > Real-time monitoring shows the blocked QPS on placeOrder.')
   await cleanUp(token, created(results))
@@ -168,7 +169,7 @@ async function breaker() {
   const results = []
   for (let i = 1; i <= orders; i++) {
     if (i > 1) await sleep(300) // stay below the flow rule's QPS, so only the breaker answers
-    const r = await placeOrder(token, AMERICANO_M)
+    const r = await placeOrder(token, AMERICANO)
     results.push(r)
     console.log(`  #${i}  ${String(r.ms).padStart(5)} ms  ${outcome(r)}`)
   }
@@ -235,7 +236,7 @@ async function store() {
 
 const USAGE = `Usage: node scripts/demo.mjs <command> [count] [--keep]
 
-  race [buyers=5]       parallel orders for the last cups of Latte M: never oversold (AC-9)
+  race [buyers=5]       parallel orders for the last Lattes: never oversold (AC-9)
   burst [requests=10]   parallel orders above the Sentinel QPS: "The store is busy" (AC-10)
   breaker [orders=5]    run with service-menu stopped: fallback, then circuit open (AC-11)
   lb [calls=6]          service-user ports alternate through the load balancer (AC-12)

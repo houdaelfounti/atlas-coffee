@@ -73,7 +73,7 @@ atlas:
     # How often the timeout job looks for expired unpaid orders.
     timeout-scan-interval-ms: 30000
     pickup-code-length: 4
-    # BR-03
+    # BR-03: per item (all options together) and per order
     max-cups-per-line: 10
     max-cups-per-order: 20
   # Sentinel rules (see SentinelRuleProperties). Can be overridden in Nacos Config without a restart.

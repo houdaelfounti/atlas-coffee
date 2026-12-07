@@ -15,23 +15,32 @@ public class Drink {
     @TableId(type = IdType.AUTO)
     private Long id;
 
-    private String name;
-
-    private String description;
-
-    private String imageUrl;
-
+    /** t_category.code */
     private String category;
 
-    /** S / M / L */
-    private String size;
+    private String nameEn;
 
+    private String nameZh;
+
+    private String descEn;
+
+    private String descZh;
+
+    /** Art key; the front end draws the picture. */
+    private String image;
+
+    /** Comma-separated, e.g. NEW,BEST_SELLER */
+    private String tags;
+
+    /** Base price; chosen options add their surcharge. */
     private BigDecimal price;
 
-    /** Daily stock counted in cups */
+    /** Items left today, whatever the options. */
     private Integer stock;
 
     private Boolean onSale;
+
+    private Integer sortOrder;
 
     private LocalDateTime createTime;
 }

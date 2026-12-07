@@ -1,14 +1,13 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { api } from '../api'
-import { itemsSummary, shortNo, time } from '../format'
+import { errorMessage, loc, locOther } from '../i18n'
+import { optionsSummary, shortNo, time } from '../format'
 import { toast, toastError } from '../toast'
 
-const COLUMNS = [
-  { status: 'PAID', title: 'To prepare', action: 'Start preparing' },
-  { status: 'PREPARING', title: 'Preparing', action: 'Mark ready' },
-  { status: 'READY', title: 'Waiting for pickup', action: 'Hand over' },
-]
+const COLUMNS = ['PAID', 'PREPARING', 'READY']
+const { t } = useI18n()
 
 const orders = ref([])
 const loading = ref(true)
@@ -23,7 +22,7 @@ async function load({ quiet = false } = {}) {
     orders.value = await api.queue()
     error.value = ''
   } catch (e) {
-    error.value = e.message
+    error.value = errorMessage(e)
   } finally {
     loading.value = false
   }
@@ -53,12 +52,12 @@ async function advance(order) {
     } else if (order.status === 'READY') {
       const code = (codes[order.orderNo] || '').trim()
       if (!/^\d{4}$/.test(code)) {
-        toast('Ask the customer for their 4-digit pickup code', 'warn')
+        toast(t('barista.askCode'), 'warn')
         return
       }
       await api.pickup(order.orderNo, code)
       delete codes[order.orderNo]
-      toast(`Order ${shortNo(order.orderNo)} handed over.`, 'success')
+      toast(t('barista.handedOver', { no: shortNo(order.orderNo) }), 'success')
     }
     await load({ quiet: true })
   } catch (e) {
@@ -73,51 +72,55 @@ async function advance(order) {
 <template>
   <section>
     <div class="page-head">
-      <h1>Barista queue</h1>
-      <span class="muted small">Updates every 3 seconds</span>
+      <h1>{{ t('barista.title') }}</h1>
+      <span class="muted small">{{ t('barista.updates') }}</span>
     </div>
 
     <div v-if="loading" class="board">
-      <div v-for="c in COLUMNS" :key="c.status" class="column skeleton tall"></div>
+      <div v-for="c in COLUMNS" :key="c" class="column skeleton tall"></div>
     </div>
 
     <div v-else-if="error && !orders.length" class="card empty">
       <p>{{ error }}</p>
-      <button class="btn btn-primary" @click="load()">Try again</button>
+      <button class="btn btn-primary" @click="load()">{{ t('app.tryAgain') }}</button>
     </div>
 
     <div v-else class="board">
-      <section v-for="c in COLUMNS" :key="c.status" class="column">
-        <h2>{{ c.title }} <span class="count">{{ byStatus[c.status].length }}</span></h2>
+      <section v-for="c in COLUMNS" :key="c" class="column">
+        <h2>{{ t(`barista.columns.${c}`) }} <span class="count">{{ byStatus[c].length }}</span></h2>
 
-        <p v-if="!byStatus[c.status].length" class="muted small">Nothing here.</p>
+        <p v-if="!byStatus[c].length" class="muted small">{{ t('barista.empty') }}</p>
 
-        <article v-for="o in byStatus[c.status]" :key="o.orderNo" class="card ticket">
+        <article v-for="o in byStatus[c]" :key="o.orderNo" class="card ticket">
           <div class="ticket-head">
             <strong>{{ shortNo(o.orderNo) }}</strong>
-            <span class="muted small">paid {{ time(o.payTime) }}</span>
+            <span class="muted small">{{ t('barista.paidAt', { time: time(o.payTime) }) }}</span>
           </div>
           <ul class="ticket-items">
-            <li v-for="item in o.items" :key="`${item.drinkId}-${item.size}`">
-              {{ item.quantity }} × {{ item.drinkName }} <span class="muted">{{ item.size }}</span>
+            <li v-for="(item, i) in o.items" :key="i">
+              <span class="ticket-qty">{{ item.quantity }} ×</span>
+              <div>
+                <strong>{{ loc(item.drinkName) }}</strong>
+                <span v-if="locOther(item.drinkName)" class="ticket-alt">{{ locOther(item.drinkName) }}</span>
+                <div v-if="item.options.length" class="ticket-options">{{ optionsSummary(item.options) }}</div>
+              </div>
             </li>
           </ul>
-          <span class="sr-only">{{ itemsSummary(o.items) }}</span>
 
-          <form v-if="c.status === 'READY'" class="handover" @submit.prevent="advance(o)">
+          <form v-if="c === 'READY'" class="handover" @submit.prevent="advance(o)">
             <input
               v-model="codes[o.orderNo]"
               inputmode="numeric"
               maxlength="4"
-              placeholder="Pickup code"
-              aria-label="Pickup code from the customer"
+              :placeholder="t('barista.codePlaceholder')"
+              :aria-label="t('barista.codeLabel')"
             />
             <button class="btn btn-primary btn-sm" :disabled="busy[o.orderNo]">
-              {{ busy[o.orderNo] ? '…' : c.action }}
+              {{ busy[o.orderNo] ? '…' : t(`barista.actions.${c}`) }}
             </button>
           </form>
           <button v-else class="btn btn-primary btn-sm btn-block" :disabled="busy[o.orderNo]" @click="advance(o)">
-            {{ busy[o.orderNo] ? '…' : c.action }}
+            {{ busy[o.orderNo] ? '…' : t(`barista.actions.${c}`) }}
           </button>
         </article>
       </section>

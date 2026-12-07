@@ -13,7 +13,7 @@ import java.util.List;
 @FeignClient(name = "service-menu", contextId = "menuClient", fallbackFactory = MenuClientFallbackFactory.class)
 public interface MenuClient {
 
-    /** Validates every line (exists, on sale, size) and returns server-side prices (BR-02, BR-04). */
+    /** Validates every line (exists, on sale, options offered) and returns server-side prices (BR-02, BR-04). */
     @PostMapping("/menu/prices")
     Result<List<PricedItem>> prices(@RequestBody List<OrderItemRequest> items);
 

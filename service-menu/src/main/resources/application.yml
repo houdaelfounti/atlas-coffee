@@ -14,6 +14,8 @@ spring:
       mode: always
       schema-locations: classpath:schema.sql
       data-locations: classpath:data.sql
+      # The seed has Chinese names: read the scripts as UTF-8 whatever the JVM's default charset is.
+      encoding: UTF-8
   data:
     redis:
       host: localhost

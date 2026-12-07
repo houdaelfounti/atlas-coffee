@@ -1,4 +1,5 @@
 import { reactive } from 'vue'
+import { errorMessage } from './i18n'
 
 export const toasts = reactive([])
 let nextId = 1
@@ -15,11 +16,11 @@ export function dismiss(id) {
 }
 
 /**
- * Shows an ApiError. 401 from the gateway is handled globally (back to login), so it is skipped here.
- * 429 (Sentinel flow rule: "the store is busy") is a warning, not a failure.
+ * Shows an ApiError in the current language. 401 from the gateway is handled globally (back to login),
+ * so it is skipped here. 429 (Sentinel flow rule: "the store is busy") is a warning, not a failure.
  */
 export function toastError(error) {
   if (error?.status === 401) return
   const type = error?.code === 429 ? 'warn' : 'error'
-  toast(error?.message || 'Something went wrong', type, 6000)
+  toast(errorMessage(error), type, 6000)
 }

@@ -1,8 +1,9 @@
 # Atlas Coffee (阿特拉斯咖啡)
 
 A mobile coffee-ordering system in the style of Luckin Coffee, built as microservices on
-**Spring Cloud Alibaba**. Customers browse the menu, order with a coupon, pay from a wallet and get a
-pickup code; baristas work through a live queue and hand drinks over against that code.
+**Spring Cloud Alibaba**. Customers browse a 25-item menu, customise their drinks (size, temperature,
+sweetness, milk, espresso), order with a coupon, pay from a wallet and get a pickup code; baristas work
+through a live queue and hand drinks over against that code. The front end is in English and 简体中文.
 
 Built as the capstone project for the course *Architecture-Based Software Development*. The goal is
 not CRUD: one order crosses three services, passes twelve business rules, changes state in each of them
@@ -16,6 +17,7 @@ balancing, gateway, flow control, circuit breaking, caching) that can be seen wo
 - [Tech stack](#tech-stack)
 - [Getting started](#getting-started)
 - [Seed data](#seed-data)
+- [Menu, options and languages](#menu-options-and-languages)
 - [API](#api)
 - [Business rules and order lifecycle](#business-rules-and-order-lifecycle)
 - [Testing](#testing)
@@ -35,7 +37,7 @@ flowchart TB
     order -->|"OpenFeign + LoadBalancer"| user
     order -->|"OpenFeign + LoadBalancer"| menu
     user --> mysql[("MySQL 8<br/>users · wallets · coupons")]
-    menu --> h2m[("H2<br/>drinks · stock")]
+    menu --> h2m[("H2<br/>menu · options · stock")]
     menu --> redis[("Redis 7<br/>menu cache")]
     order --> h2o[("H2<br/>orders")]
 ```
@@ -48,7 +50,7 @@ error codes, JWT, cross-service DTOs), not a service.
 |---|---|---|---|
 | `api-gateway` | Single entry point | 9000 | Routing, JWT check, identity headers, CORS |
 | `service-user` | Provider | 8071, 8072 | Login (JWT), users, wallet, coupons |
-| `service-menu` | Provider | 8081 | Drinks, prices, stock, Redis cache |
+| `service-menu` | Provider | 8081 | Menu, options, prices, stock, Redis cache |
 | `service-order` | Orchestrator | 8091 | Order flow, pricing, payment, pickup code, lifecycle, timeout job |
 | `atlas-common` | Library | | `Result`, `ResultCode`, `BizException`, `JwtUtil`, DTOs |
 | `atlas-web` | Front end | 5173 | Customer pages and the barista queue |
@@ -71,13 +73,13 @@ sequenceDiagram
     participant M as service-menu
     C->>G: POST /api/order/place + JWT
     G->>O: /order/place + X-User-Id, X-User-Role
-    O->>O: Sentinel flow rule · store open? (BR-01) · cup limits (BR-03)
+    O->>O: Sentinel flow rule · store open? (BR-01) · item limits (BR-03)
     O->>U: GET /user/{id}: exists and not frozen (BR-07)
-    O->>M: POST /menu/prices: on sale, right size, server price (BR-02, BR-04)
+    O->>M: POST /menu/prices: on sale, options offered, server price (BR-02, BR-04)
     opt coupon
         O->>U: POST /coupon/validate (BR-05)
     end
-    O->>M: POST /menu/stock/deduct: atomic per line (BR-02)
+    O->>M: POST /menu/stock/deduct: atomic per item, all or nothing (BR-02)
     opt coupon
         O->>U: POST /coupon/use
     end
@@ -96,7 +98,7 @@ sequenceDiagram
 | API gateway | Spring Cloud Gateway: public routes only, JWT check, strips client-sent identity headers, CORS | No token: HTTP 401; internal endpoints such as `/api/menu/stock/deduct`: 404 |
 | Flow control | Sentinel flow rule on `placeOrder` (5 QPS by default) | A burst of orders: "The store is busy" (code 429); dashboard shows blocked QPS |
 | Circuit breaking and fallback | Sentinel degrade rules on the menu-price and user-lookup Feign calls (error ratio > 50 % of at least 3 calls in 10 s, open 10 s); Feign fallback factories | Stop service-menu: 3 × "unavailable", then "(circuit open)" without calling it; recovers after restart |
-| Caching | Spring Cache on Redis for the menu (`menu::drinks`, `menu::<id>`, TTL 10 min), cleared on every stock change | First read logs `Cache miss: loading drink 1`, the next one does not; `redis-cli ttl menu::1` |
+| Caching | Spring Cache on Redis for the menu (`menu::drinks`, `menu::<id>`, TTL 10 min), cleared on every stock change; a cache read error counts as a miss, so the menu works without Redis | First read logs `Cache miss: loading drink 1`, the next one does not; `redis-cli ttl menu::1` |
 | Compensation | Reverse-order undo of stock and coupon, guarded by a conditional status update so nothing is restored twice | Cancel the same order 5 times in parallel: stock restored once |
 
 `scripts/demo.mjs` triggers each of these from the command line (see [Testing](#testing)).
@@ -115,7 +117,7 @@ sequenceDiagram
 | Databases | MySQL (service-user), H2 in MySQL mode (menu, order) | 8.0, 2.1 |
 | Cache | Redis + Spring Cache | 7 |
 | Auth | JWT (jjwt), BCrypt passwords | 0.12.6 |
-| Front end | Vue, Vue Router, Axios, Vite | 3.5, 4.6, 1.x, 7 |
+| Front end | Vue, Vue Router, vue-i18n, Axios, Vite | 3.5, 4.6, 11, 1.x, 7 |
 
 The Spring versions are fixed by the course.
 
@@ -206,18 +208,45 @@ All passwords are `123456`.
 | `OLD5` | 2 | ¥5 | ¥20 | Expired |
 | `BIG30` | 3 | ¥30 | ¥200 | Valid, high minimum |
 
-| Drink (size M unless noted) | Id | Price | Stock | Note |
+The menu has 25 items in six categories (Signatures, Classic coffee, Fruity coffee, Tea & matcha,
+Non-coffee, Bakery); all of them are in `service-menu/src/main/resources/data.sql`. The ones the
+demos and tests rely on:
+
+| Item | Id | Base price | Stock | Note |
 |---|---|---|---|---|
-| Latte | 1 | ¥28 | **3** | Concurrency test target |
-| Latte L | 2 | ¥32 | 50 | |
-| Americano | 3 | ¥22 | 60 | |
-| Cappuccino | 4 | ¥26 | 40 | |
-| Mocha | 5 | ¥30 | 45 | |
-| Cold Brew | 6 | ¥25 | **0** | Sold out |
-| Matcha Latte | 7 | ¥30 | 35 | |
-| Caramel Macchiato | 8 | ¥29 | 30 | **Off sale** |
+| Latte 拿铁 | 1 | ¥28 | **3** | Concurrency test target |
+| Americano 美式 | 3 | ¥22 | 60 | Used by `burst` and `breaker` |
+| Cappuccino 卡布奇诺 | 4 | ¥26 | 40 | Hot only: an iced one is rejected (1010) |
+| Cold Brew 冷萃 | 6 | ¥25 | **0** | Sold out |
+| Caramel Macchiato 焦糖玛奇朵 | 8 | ¥29 | 30 | **Off sale** |
+| Butter Croissant 黄油可颂 | 22 | ¥15 | 20 | Bakery: no options |
 
 Menu and orders live in in-memory H2 databases: restarting service-menu or service-order resets them.
+
+## Menu, options and languages
+
+Each drink offers some of five option groups, some of their values, and a default for each:
+
+| Group | Values (surcharge) |
+|---|---|
+| Size 杯型 | Medium 中杯, Large 大杯 +¥4 |
+| Temperature 温度 | Iced 冰, Less ice 少冰, Hot 热 |
+| Sweetness 糖度 | No added sugar 不另外加糖, Less sweet 少甜, Standard sweet 标准甜 |
+| Milk 奶基 | Whole milk 全脂牛奶, Oat milk 燕麦奶 +¥3, Coconut milk 椰奶 +¥3 |
+| Espresso 浓缩 | Regular espresso 标准浓缩, Extra shot 加浓 +¥5 |
+
+For example Cappuccino is hot only, the fruity coffees are iced only, Flat White has one size, and
+bakery items have no options. service-menu prices every line: unit price = base price + surcharges of
+the chosen options, with defaults for anything not chosen. A Large Latte with oat milk and an extra shot
+is 28 + 4 + 3 + 5 = ¥40. An option the item does not offer is rejected (1010), never ignored. Stock is
+per item, whatever the options: a Large and a Medium Latte take two of the same 3 cups.
+
+**Languages.** The front end is in English and Simplified Chinese: switch in the header or on the login
+page; the choice is remembered, and a first visit follows the browser's language. The menu API returns
+every customer-facing text in both languages (`{"en": "Latte", "zh": "拿铁"}`), so switching needs no new
+request and Redis keeps one copy of the menu. Server error messages are English; the Chinese interface
+shows a translation per business code. Order lines store a snapshot of both names and the chosen options
+with their prices, so an old order still reads correctly after the menu changes.
 
 ## API
 
@@ -230,9 +259,10 @@ call needs `Authorization: Bearer <token>`. The gateway turns the token into `X-
 | POST | `/user/login` | public | `{username, password}` → `{token, user}` |
 | GET | `/user/me` | any | Current user and wallet balance |
 | GET | `/coupon/my` | any | Current user's coupons |
-| GET | `/menu/drinks`, `/menu/drink/{id}` | any | Menu (cached) |
+| GET | `/menu/drinks` | any | Whole menu: categories, option groups with surcharges, items (cached) |
+| GET | `/menu/drink/{id}` | any | One item with its options and stock (cached) |
 | GET | `/order/store` | any | Opening hours and whether the store is open now |
-| POST | `/order/place` | customer | `{items: [{drinkId, size, quantity}], couponId?}` → aggregated order |
+| POST | `/order/place` | customer | `{items: [{drinkId, quantity, options?}], couponId?}` with options like `{"SIZE": "L", "MILK": "OAT"}` → aggregated order |
 | GET | `/order/my` | customer | Own orders, newest first |
 | GET | `/order/{orderNo}` | owner, barista | One order (others get 404) |
 | POST | `/order/pay/{orderNo}` | owner | Pay from the wallet; returns the pickup code |
@@ -256,22 +286,23 @@ real HTTP statuses.
 | 503 | A downstream service is unavailable (fallback or open circuit) |
 | 1001 | Account frozen |
 | 1002 | Store closed |
-| 1003 | Drink not available (unknown, off sale or wrong size) |
+| 1003 | Item not available (unknown or off sale) |
 | 1004 | Sold out |
-| 1005 | Too many cups (10 per line, 20 per order) |
+| 1005 | Too many items (10 of one item, 20 per order) |
 | 1006 | Coupon cannot be used |
 | 1007 | Insufficient balance |
 | 1008 | Not allowed in the order's current status |
 | 1009 | Wrong pickup code |
+| 1010 | Option not offered for this item |
 
 ## Business rules and order lifecycle
 
 | Id | Rule |
 |---|---|
 | BR-01 | Orders only while the store is open (08:00 to 22:00 Asia/Shanghai, changeable in Nacos Config) |
-| BR-02 | Every drink must exist, be on sale, match the requested size and have enough stock |
-| BR-03 | At most 10 cups per line and 20 per order |
-| BR-04 | Prices always come from service-menu, never from the client |
+| BR-02 | Every item must exist, be on sale and have enough stock; every chosen option must be offered for it |
+| BR-03 | At most 10 of one item (all options together) and 20 items per order |
+| BR-04 | Prices always come from service-menu, never from the client: base price + option surcharges |
 | BR-05 | A coupon must belong to the user, be unused, not expired, and the subtotal must reach its minimum; one per order |
 | BR-06 | Pay amount = subtotal − discount, never below 0 |
 | BR-07 | A frozen user cannot order |
@@ -299,9 +330,13 @@ transition twice.
 
 ## Testing
 
-**Unit test, no infrastructure needed:** `StockConcurrencyTest` in service-menu fires 20 parallel
-deductions at the 3 remaining cups of Latte M and checks that exactly 3 succeed and stock ends at 0;
-it also covers multi-cup orders, restore, and negative quantities.
+**Unit tests, no infrastructure needed** (service-menu, 13 tests):
+
+- `StockConcurrencyTest` fires 20 parallel deductions at the 3 remaining Lattes and checks that exactly
+  3 succeed and stock ends at 0. It also covers multi-cup orders, options sharing one stock, an order
+  that fails on its second item deducting nothing, restore, and negative quantities.
+- `MenuPricingTest` checks pricing with options: defaults, surcharges adding up, options or groups an
+  item does not offer (1010), items off sale, and the bilingual menu.
 
 ```bash
 mvn -pl service-menu -am test
@@ -340,6 +375,11 @@ to expect.
   because it runs as two instances for the load-balancing demo.
 - **The cache can outlive the menu database.** After a service-menu restart, Redis may serve the old
   stock for up to 10 minutes until the next stock change clears it. Run `docker exec atlas-redis redis-cli flushall` before a demo.
+  An entry the service cannot read (for example one written by an older version) is treated as a miss.
+- **Both languages in one response** instead of `Accept-Language`: switching is instant and the cache
+  needs one entry per key. The cost is a slightly larger menu response.
+- **Stock per item, not per option.** A cafe runs out of croissants or of a cold-brew batch, not of
+  "Large". Milk or syrup stock would be a separate ingredient table.
 - **Sentinel rules come from configuration** (`atlas.sentinel.*`, refreshable through Nacos). Rules
   added in the dashboard live only in the service's memory and are replaced on restart or the next Nacos change.
 - **The flow limit is per second per instance**, so a burst that crosses a second boundary lets a few more through.
@@ -369,10 +409,10 @@ atlas-cloud/
 ├── nacos/                   service-order.yaml (Nacos Config) and publish.sh
 ├── atlas-common/            shared library: Result, ResultCode, BizException, JwtUtil, DTOs
 ├── service-user/            login, users, wallet, coupons (MySQL)
-├── service-menu/            drinks, prices, stock, Redis cache (H2)
+├── service-menu/            menu, options, prices, stock, Redis cache (H2)
 ├── service-order/           order flow, Feign clients + fallbacks, Sentinel rules, lifecycle, timeout job (H2)
 ├── api-gateway/             routes, JWT filter, CORS
-├── atlas-web/               Vue 3 front end
+├── atlas-web/               Vue 3 front end, English and 简体中文
 ├── scripts/demo.mjs         end-to-end demo and test driver
 └── docs/                    demo script, defense outline
 ```

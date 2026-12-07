@@ -3,6 +3,7 @@ package com.atlas.menu.service;
 import com.atlas.common.dto.OrderItemRequest;
 import com.atlas.common.exception.BizException;
 import com.atlas.common.result.ResultCode;
+import com.atlas.menu.InMemoryCacheConfig;
 import com.atlas.menu.entity.Drink;
 import com.atlas.menu.mapper.DrinkMapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -10,14 +11,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.cache.CacheManager;
-import org.springframework.cache.concurrent.ConcurrentMapCacheManager;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Primary;
+import org.springframework.context.annotation.Import;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -34,22 +32,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * <p>
  * Runs without Nacos or Redis: discovery is off and an in-memory cache replaces the Redis one.
  */
-@SpringBootTest(properties = {
-        "spring.cloud.nacos.discovery.enabled=false",
-        "spring.cloud.service-registry.auto-registration.enabled=false"
-})
+@SpringBootTest(properties = {InMemoryCacheConfig.NO_NACOS_1, InMemoryCacheConfig.NO_NACOS_2})
+@Import(InMemoryCacheConfig.class)
 class StockConcurrencyTest {
 
-    private static final long LATTE_M = 1L;
-
-    @TestConfiguration
-    static class InMemoryCache {
-        @Bean
-        @Primary
-        CacheManager inMemoryCacheManager() {
-            return new ConcurrentMapCacheManager();
-        }
-    }
+    private static final long LATTE = 1L;
+    private static final long AMERICANO = 3L;
 
     @Autowired
     private MenuService menuService;
@@ -88,6 +76,30 @@ class StockConcurrencyTest {
 
         menuService.restoreStock(List.of(item(2)));
         assertThat(stock()).isEqualTo(3);
+    }
+
+    @Test
+    void optionsShareOneStock() {
+        // A Large and a Medium Latte are two Lattes: 2 + 2 does not fit into 3, and nothing is deducted.
+        assertThatThrownBy(() -> menuService.deductStock(List.of(item(2, Map.of("SIZE", "L")), item(2, Map.of("SIZE", "M")))))
+                .isInstanceOf(BizException.class)
+                .extracting("code").isEqualTo(ResultCode.OUT_OF_STOCK.getCode());
+        assertThat(stock()).isEqualTo(3);
+
+        menuService.deductStock(List.of(item(2, Map.of("SIZE", "L")), item(1, Map.of("SIZE", "M"))));
+        assertThat(stock()).isZero();
+    }
+
+    @Test
+    void oneMissingItemCancelsTheWholeDeduction() {
+        int americanoBefore = stock(AMERICANO);
+
+        // The Americano is deducted first (lower id), then the Latte fails: the transaction undoes both.
+        assertThatThrownBy(() -> menuService.deductStock(List.of(item(5, null), americano(1))))
+                .isInstanceOf(BizException.class);
+
+        assertThat(stock()).isEqualTo(3);
+        assertThat(stock(AMERICANO)).isEqualTo(americanoBefore);
     }
 
     @Test
@@ -132,20 +144,34 @@ class StockConcurrencyTest {
     }
 
     private static OrderItemRequest item(int quantity) {
+        return item(quantity, null);
+    }
+
+    private static OrderItemRequest item(int quantity, Map<String, String> options) {
         OrderItemRequest item = new OrderItemRequest();
-        item.setDrinkId(LATTE_M);
-        item.setSize("M");
+        item.setDrinkId(LATTE);
         item.setQuantity(quantity);
+        item.setOptions(options);
+        return item;
+    }
+
+    private static OrderItemRequest americano(int quantity) {
+        OrderItemRequest item = item(quantity);
+        item.setDrinkId(AMERICANO);
         return item;
     }
 
     private int stock() {
-        return drinkMapper.selectById(LATTE_M).getStock();
+        return stock(LATTE);
+    }
+
+    private int stock(long drinkId) {
+        return drinkMapper.selectById(drinkId).getStock();
     }
 
     private void setStock(int cups) {
         drinkMapper.update(null, new LambdaUpdateWrapper<Drink>()
-                .eq(Drink::getId, LATTE_M)
+                .eq(Drink::getId, LATTE)
                 .set(Drink::getStock, cups));
     }
 }

@@ -26,7 +26,8 @@ public enum ResultCode {
     COUPON_INVALID(1006, "This coupon cannot be used for this order"),
     INSUFFICIENT_BALANCE(1007, "Insufficient balance"),
     ORDER_STATUS_INVALID(1008, "This action is not allowed in the current order status"),
-    PICKUP_CODE_WRONG(1009, "Wrong pickup code");
+    PICKUP_CODE_WRONG(1009, "Wrong pickup code"),
+    OPTION_INVALID(1010, "This option is not available for this drink");
 
     private final int code;
     private final String message;

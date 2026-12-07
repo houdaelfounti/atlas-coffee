@@ -12,12 +12,13 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
 
 ### 2. Problem and scope
 
-- Luckin-style ordering: browse, order with a coupon, pay from a wallet, pick up with a code.
+- Luckin-style ordering: browse a 25-item menu, customise drinks (size, temperature, sweetness, milk,
+  espresso), order with a coupon, pay from a wallet, pick up with a code. English and 简体中文.
 - Two roles: customer and barista.
 - The brief asked for more than CRUD: one request crosses services, checks rules, changes state and
   returns an aggregated object. Here that is `POST /order/place`.
 - By the numbers: 4 services + gateway + Vue front end, 12 business rules, 19 acceptance tests,
-  7 governance capabilities, about 2,400 lines of Java and 1,100 of Vue.
+  7 governance capabilities, 13 unit tests, about 3,500 lines of Java and 2,200 of Vue, JavaScript and CSS.
 
 ### 3. Architecture and service split
 
@@ -32,7 +33,8 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
 ### 4. The core flow: placing an order
 
 - Sequence diagram from the README.
-- Rule checks along the way: store open, user not frozen, server-side prices, coupon, atomic stock.
+- Rule checks along the way: store open, user not frozen, every option offered for its drink,
+  server-side prices (base + option surcharges), coupon, atomic stock.
 - The answer aggregates three services: order + items, user summary, coupon summary.
 - On failure after the stock deduction: undo in reverse order (coupon, then stock).
 
@@ -47,7 +49,8 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
 
 - Stock, wallet and coupon changes are one conditional SQL UPDATE, never read-modify-write.
 - Evidence:
-  - `StockConcurrencyTest`: 20 parallel buyers for 3 cups → exactly 3 succeed, stock 0.
+  - `StockConcurrencyTest`: 20 parallel buyers for 3 cups → exactly 3 succeed, stock 0. An order whose
+    second item is sold out deducts nothing (one transaction).
   - The same test against a read-modify-write version: all 20 "succeed" for 3 cups (oversold). Show both results side by side.
   - End-to-end: 5 simultaneous orders on 3 cups → 3 created, 2 sold out.
 - Compensation is idempotent (BR-12): 5 parallel cancels of one order restore stock once.
@@ -86,7 +89,10 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
 
 ### 11. Front end
 
-- Screenshots: menu with cart and coupon, order detail with pickup code, barista queue.
+- Screenshots: menu with category rail and cart, the options sheet with its live price, order detail
+  with pickup code, barista queue, the same page in Chinese.
+- English and 简体中文 with vue-i18n; menu texts come from the server in both languages.
+- Drink pictures are drawn as SVG from a key in the menu data (no image files); hot and iced cups differ.
 - Talks only to the gateway; 401 → back to login, 429 → "store is busy" warning, 503 → clear error.
 - Polling: the customer sees the barista's progress without reloading.
 
@@ -160,6 +166,20 @@ timeout job would then run on both, which stays correct thanks to the conditiona
 **Why OpenFeign instead of RestTemplate or WebClient?**
 Declarative clients that read like the provider's controller, with built-in LoadBalancer integration and
 Sentinel fallbacks. The order flow is sequential, so blocking calls are fine.
+
+**Can a customer pay less by sending their own price or a cheaper option?**
+No. The request carries only item ids, quantities and option codes. service-menu looks up the base price
+and every surcharge itself, fills in defaults for missing options, and rejects an option the item does not
+offer (1010) instead of ignoring it. The browser's total is only a preview.
+
+**Why send both languages instead of using `Accept-Language`?**
+The language switch is instant without a new request, and Redis keeps one copy of the menu instead of one
+per language. The response is a little larger; with many languages, per-language caching would win.
+
+**Why is stock counted per item and not per option?**
+A cafe runs out of a product (croissants, a cold-brew batch), not of "Large". The deduction sums all lines
+of the same item and updates each item once, in id order, so concurrent orders lock rows in the same order.
+Ingredient stock (oat milk, syrups) would be a separate table.
 
 **Why does the barista queue API include the pickup code?**
 It is the same order view the customer gets. The UI never shows it, but the API should use a separate

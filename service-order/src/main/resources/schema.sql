@@ -24,13 +24,14 @@ CREATE INDEX IF NOT EXISTS idx_order_status ON t_order (status);
 CREATE UNIQUE INDEX IF NOT EXISTS uk_order_pickup_code ON t_order (pickup_code);
 
 CREATE TABLE IF NOT EXISTS t_order_item (
-    id         BIGINT AUTO_INCREMENT PRIMARY KEY,
-    order_id   BIGINT        NOT NULL,
-    drink_id   BIGINT        NOT NULL,
-    drink_name VARCHAR(100)  NOT NULL COMMENT 'Snapshot at order time',
-    size       VARCHAR(10)   NOT NULL,
-    price      DECIMAL(10,2) NOT NULL COMMENT 'Unit price snapshot from service-menu',
-    quantity   INT           NOT NULL,
-    sub_total  DECIMAL(10,2) NOT NULL
+    id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+    order_id      BIGINT        NOT NULL,
+    drink_id      BIGINT        NOT NULL,
+    drink_name    VARCHAR(100)  NOT NULL COMMENT 'Snapshot at order time (English)',
+    drink_name_zh VARCHAR(100)  NOT NULL COMMENT 'Snapshot at order time (Chinese)',
+    options       VARCHAR(1000) NOT NULL DEFAULT '[]' COMMENT 'JSON snapshot of the chosen options (names, surcharges)',
+    price         DECIMAL(10,2) NOT NULL COMMENT 'Unit price snapshot from service-menu, options included',
+    quantity      INT           NOT NULL,
+    sub_total     DECIMAL(10,2) NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_item_order ON t_order_item (order_id);

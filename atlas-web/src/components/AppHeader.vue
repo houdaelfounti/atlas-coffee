@@ -1,11 +1,14 @@
 <script setup>
 import { onMounted } from 'vue'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { session, clearSession, isBarista } from '../session'
 import { refreshUser } from '../api'
 import { money } from '../format'
+import LanguageSwitch from './LanguageSwitch.vue'
 
 const router = useRouter()
+const { t } = useI18n()
 
 // The balance in the stored session may be old (another tab paid, or the data was reset).
 onMounted(() => {
@@ -23,28 +26,29 @@ function logout() {
     <div class="topbar-inner">
       <RouterLink :to="isBarista() ? '/barista' : '/menu'" class="brand">
         <span class="brand-mark" aria-hidden="true">☕</span>
-        <span>Atlas Coffee</span>
+        <span>{{ t('app.name') }}</span>
       </RouterLink>
 
       <nav class="nav">
         <template v-if="isBarista()">
-          <RouterLink to="/barista">Queue</RouterLink>
+          <RouterLink to="/barista">{{ t('nav.queue') }}</RouterLink>
         </template>
         <template v-else>
-          <RouterLink to="/menu">Menu</RouterLink>
-          <RouterLink to="/orders">My orders</RouterLink>
+          <RouterLink to="/menu">{{ t('nav.menu') }}</RouterLink>
+          <RouterLink to="/orders">{{ t('nav.orders') }}</RouterLink>
         </template>
       </nav>
 
       <div class="account">
-        <span v-if="!isBarista() && session.user" class="wallet" title="Wallet balance">
+        <LanguageSwitch />
+        <span v-if="!isBarista() && session.user" class="wallet" :title="t('nav.wallet')">
           {{ money(session.user.walletBalance) }}
         </span>
         <span class="who">
           {{ session.user?.username }}
-          <small v-if="isBarista()" class="role">barista</small>
+          <small v-if="isBarista()" class="role">{{ t('nav.barista') }}</small>
         </span>
-        <button class="btn btn-ghost btn-sm" @click="logout">Log out</button>
+        <button class="btn btn-ghost btn-sm" @click="logout">{{ t('nav.logout') }}</button>
       </div>
     </div>
   </header>

@@ -13,9 +13,9 @@ public class OrderProperties {
 
     private int pickupCodeLength = 4;
 
-    /** BR-03 */
+    /** BR-03: at most this many of one item per order, whatever the options (2 Large + 9 Medium Lattes = 11). */
     private int maxCupsPerLine = 10;
 
-    /** BR-03 */
+    /** BR-03: at most this many items per order. */
     private int maxCupsPerOrder = 20;
 }

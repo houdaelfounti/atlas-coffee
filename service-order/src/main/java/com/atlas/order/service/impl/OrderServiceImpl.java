@@ -36,9 +36,12 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -114,7 +117,7 @@ public class OrderServiceImpl implements OrderService {
             }
 
             Order order = newOrder(userId, couponId, subtotal, discount, payAmount);
-            List<OrderItem> items = priced.stream().map(this::newItem).toList();
+            List<OrderItem> items = priced.stream().map(assembler::newItem).toList();
             transactionTemplate.executeWithoutResult(tx -> {
                 orderMapper.insert(order);
                 items.forEach(item -> {
@@ -161,15 +164,18 @@ public class OrderServiceImpl implements OrderService {
 
     // ---------------------------------------------------------------- rules
 
-    /** Same drink and size twice in one request counts as one line, so the per-line limit can't be dodged. */
+    /**
+     * The same item with the same options twice in one request becomes one line. Option codes are
+     * normalised (upper case, blanks dropped, sorted) so {"size":"l"} and {"SIZE":"L"} are one line.
+     */
     private List<OrderItemRequest> mergeLines(List<OrderItemRequest> items) {
         Map<String, OrderItemRequest> merged = new LinkedHashMap<>();
         for (OrderItemRequest item : items) {
             OrderItemRequest line = new OrderItemRequest();
             line.setDrinkId(item.getDrinkId());
-            line.setSize(item.getSize().trim().toUpperCase());
+            line.setOptions(normalizeOptions(item.getOptions()));
             line.setQuantity(item.getQuantity());
-            merged.merge(line.getDrinkId() + ":" + line.getSize(), line, (a, b) -> {
+            merged.merge(line.getDrinkId() + ":" + line.getOptions(), line, (a, b) -> {
                 a.setQuantity(a.getQuantity() + b.getQuantity());
                 return a;
             });
@@ -177,19 +183,35 @@ public class OrderServiceImpl implements OrderService {
         return new ArrayList<>(merged.values());
     }
 
-    /** BR-03 */
+    private static Map<String, String> normalizeOptions(Map<String, String> options) {
+        Map<String, String> result = new TreeMap<>();
+        if (options != null) {
+            options.forEach((group, value) -> {
+                if (group != null && value != null && !value.isBlank()) {
+                    result.put(group.trim().toUpperCase(Locale.ROOT), value.trim().toUpperCase(Locale.ROOT));
+                }
+            });
+        }
+        return result;
+    }
+
+    /**
+     * BR-03. The per-item limit counts every line of the same item, so it can't be dodged by choosing
+     * different options (6 Large + 6 Medium Lattes are 12 Lattes).
+     */
     private void checkQuantityLimits(List<OrderItemRequest> lines) {
+        Map<Long, Integer> perDrink = new HashMap<>();
         int total = 0;
         for (OrderItemRequest line : lines) {
-            if (line.getQuantity() > orderProperties.getMaxCupsPerLine()) {
+            if (perDrink.merge(line.getDrinkId(), line.getQuantity(), Integer::sum) > orderProperties.getMaxCupsPerLine()) {
                 throw new BizException(ResultCode.QUANTITY_LIMIT_EXCEEDED,
-                        "At most " + orderProperties.getMaxCupsPerLine() + " cups of the same drink per order");
+                        "At most " + orderProperties.getMaxCupsPerLine() + " of the same item per order");
             }
             total += line.getQuantity();
         }
         if (total > orderProperties.getMaxCupsPerOrder()) {
             throw new BizException(ResultCode.QUANTITY_LIMIT_EXCEEDED,
-                    "At most " + orderProperties.getMaxCupsPerOrder() + " cups per order");
+                    "At most " + orderProperties.getMaxCupsPerOrder() + " items per order");
         }
     }
 
@@ -235,16 +257,5 @@ public class OrderServiceImpl implements OrderService {
         order.setCreateTime(now);
         order.setUpdateTime(now);
         return order;
-    }
-
-    private OrderItem newItem(PricedItem p) {
-        OrderItem item = new OrderItem();
-        item.setDrinkId(p.getDrinkId());
-        item.setDrinkName(p.getName());
-        item.setSize(p.getSize());
-        item.setPrice(p.getPrice());
-        item.setQuantity(p.getQuantity());
-        item.setSubTotal(p.getLineTotal());
-        return item;
     }
 }
