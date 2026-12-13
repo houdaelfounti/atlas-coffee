@@ -6,6 +6,7 @@ import { api } from '../api'
 import { errorMessage } from '../i18n'
 import { saveSession, homeFor } from '../session'
 import LanguageSwitch from '../components/LanguageSwitch.vue'
+import DrinkArt from '../components/DrinkArt.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -43,10 +44,23 @@ async function submit() {
     loading.value = false
   }
 }
+
+const FLOATERS = [
+  { art: 'brown-sugar', temp: 'ICED', options: { TOPPING: 'CHEESE_FOAM' }, size: 120, at: 'f1' },
+  { art: 'latte', temp: 'HOT', options: { TOPPING: 'CREAM' }, size: 96, at: 'f2' },
+  { art: 'orange', temp: 'ICED', size: 104, at: 'f3' },
+  { art: 'egg-tart', options: { HEAT: 'WARM' }, size: 84, at: 'f4' },
+  { art: 'matcha', temp: 'ICED', size: 88, at: 'f5' },
+  { art: 'croissant', size: 80, at: 'f6' },
+]
 </script>
 
 <template>
   <section class="login">
+    <!-- Decoration: a few drawn drinks drifting behind the card (hidden on narrow screens and for reduced motion). -->
+    <div class="login-float" aria-hidden="true">
+      <DrinkArt v-for="f in FLOATERS" :key="f.art" :art="f.art" :temp="f.temp" :options="f.options" :size="f.size" :class="f.at" />
+    </div>
     <div class="login-card card">
       <LanguageSwitch class="login-lang" />
       <div class="login-brand">

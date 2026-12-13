@@ -32,7 +32,12 @@ watchEffect(() => {
 <template>
   <AppHeader v-if="session.token" />
   <main class="page">
-    <RouterView />
+    <!-- A short fade-and-rise between pages; keyed by path, so ?drink= links on the menu do not re-render it. -->
+    <RouterView v-slot="{ Component, route: current }">
+      <Transition name="page" mode="out-in">
+        <component :is="Component" :key="current.path" />
+      </Transition>
+    </RouterView>
   </main>
   <ChatWidget v-if="customer" />
   <ToastHost />

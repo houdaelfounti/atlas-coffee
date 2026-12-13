@@ -246,7 +246,7 @@ All passwords are `123456`.
 | `OLD5` | 2 | ¥5 | ¥20 | Expired |
 | `BIG30` | 3 | ¥30 | ¥200 | Valid, high minimum |
 
-The menu has 25 items in six categories (Signatures, Classic coffee, Fruity coffee, Tea & matcha,
+The menu has 44 items in six categories (Signatures, Classic coffee, Fruity coffee, Tea & matcha,
 Non-coffee, Bakery), plus four Christmas items (ids 26 to 29: Gingerbread Latte, Peppermint Mocha,
 Chestnut Praline Latte, Christmas Stollen) in a seventh category, Seasonal specials, shown only while the
 Christmas event runs. All of them are in `service-menu/src/main/resources/data.sql`. The ones the demos
@@ -265,21 +265,33 @@ Menu and orders live in in-memory H2 databases: restarting service-menu or servi
 
 ## Menu, options and languages
 
-Each drink offers some of five option groups, some of their values, and a default for each:
+Each item offers some of eight option groups, some of their values, and a default for each:
 
 | Group | Values (surcharge) |
 |---|---|
-| Size 杯型 | Medium 中杯, Large 大杯 +¥4 |
+| Size 杯型 | Medium 中杯, Large 大杯 +¥4, Extra large 超大杯 +¥7 |
 | Temperature 温度 | Iced 冰, Less ice 少冰, Hot 热 |
 | Sweetness 糖度 | No added sugar 不另外加糖, Less sweet 少甜, Standard sweet 标准甜 |
-| Milk 奶基 | Whole milk 全脂牛奶, Oat milk 燕麦奶 +¥3, Coconut milk 椰奶 +¥3 |
-| Espresso 浓缩 | Regular espresso 标准浓缩, Extra shot 加浓 +¥5 |
+| Milk 奶基 | Whole milk 全脂牛奶, Skim milk 脱脂牛奶, Oat milk 燕麦奶 +¥3, Coconut milk 椰奶 +¥3, Almond milk 杏仁奶 +¥3 |
+| Espresso 浓缩 | Regular espresso 标准浓缩, Extra shot 加浓 +¥5, Decaf espresso 低因浓缩 +¥2 |
+| Flavour 风味 | No flavour 不加风味, Vanilla 香草 / Caramel 焦糖 / Hazelnut 榛果 / Osmanthus 桂花 +¥3 |
+| Topping 顶料 | No topping 不加顶料, Whipped cream 奶油顶 +¥3, Cheese foam 芝士奶盖 +¥5, Cocoa 可可粉 / Cinnamon 肉桂粉 dusting |
+| Warming 加热 | As it is 常温, Warmed 加热 (bakery) |
 
-For example Cappuccino is hot only, the fruity coffees are iced only, Flat White has one size, and
-bakery items have no options. service-menu prices every line: unit price = base price + surcharges of
-the chosen options, with defaults for anything not chosen. A Large Latte with oat milk and an extra shot
-is 28 + 4 + 3 + 5 = ¥40. An option the item does not offer is rejected (1010), never ignored. Stock is
+For example Cappuccino is hot only and has no Extra large, the fruity coffees are iced only, Flat White
+has one size, Dirty Latte is iced only, the sandwich, bagel and egg tart come warmed unless the customer
+says otherwise, and the croissant, cheesecake and tiramisu have no options. Defaults are always free.
+service-menu prices every line: unit price = base price + surcharges of the chosen options, with defaults
+for anything not chosen. A Large Latte with oat milk and an extra shot is 28 + 4 + 3 + 5 = ¥40; an Extra
+large Latte with almond milk, vanilla and decaf is 28 + 7 + 3 + 3 + 2 = ¥43. "Nothing added" choices
+(codes starting `NO_`) are left off cup labels, cart lines and barista tickets. An option the item does not offer is rejected (1010), never ignored. Stock is
 per item, whatever the options: a Large and a Medium Latte take two of the same 3 cups.
+
+**Pictures and motion.** Product pictures are drawn in SVG (`DrinkArt.vue`, picked by `t_drink.image`;
+no image files) and follow the chosen options: the cup grows with the size, whipped cream sits under a dome
+lid, cheese foam and dustings show on top, warmed pastry steams. Pages fade in, menu cards rise in one
+after another and lift on hover, counters and prices bump when they change, and the page background
+drifts slowly. Anyone whose system asks for reduced motion gets none of the animation.
 
 **Languages.** The front end is in English and Simplified Chinese: switch in the header or on the login
 page; the choice is remembered, and a first visit follows the browser's language. The menu API returns
@@ -492,13 +504,14 @@ The front end notices by polling (every 4 s while an order is at the bar).
 
 ## Testing
 
-**Unit tests, no infrastructure needed** (83 tests):
+**Unit tests, no infrastructure needed** (84 tests):
 
 - `StockConcurrencyTest` fires 20 parallel deductions at the 3 remaining Lattes and checks that exactly
   3 succeed and stock ends at 0. It also covers multi-cup orders, options sharing one stock, an order
   that fails on its second item deducting nothing, restore, and negative quantities.
-- `MenuPricingTest` checks pricing with options: defaults, surcharges adding up, options or groups an
-  item does not offer (1010), items off sale, and the bilingual menu.
+- `MenuPricingTest` checks pricing with options: defaults, surcharges adding up (also Extra large,
+  flavour, topping and warming), options or groups an item does not offer (1010), items off sale, and
+  the bilingual menu.
 - `OrderLifecycleTest` (service-order, other services mocked) checks that a refund gives back payment,
   coupon and stock exactly once, that it is refused once the barista has started (1011), that a refund
   racing "Start preparing" lets exactly one of them win (20 rounds), that staff never receive pickup

@@ -63,9 +63,16 @@ export const STATUS_TONE = {
 
 export const ACTIVE_STATUSES = ['CREATED', 'PAID', 'PREPARING', 'READY']
 
-/** "Large / Iced / Oat milk", like the label on the cup. Works for order lines ({ name }) and option values. */
+/**
+ * "Large / Iced / Oat milk", like the label on the cup. Works for order lines ({ code, name }) and option
+ * values. "Nothing added" choices (codes NO_..., e.g. No flavour, No topping) are left off the label.
+ */
 export function optionsSummary(options = []) {
-  return options.map((o) => loc(o.name)).filter(Boolean).join(' / ')
+  return options
+    .filter((o) => !String(o.code || '').startsWith('NO_'))
+    .map((o) => loc(o.name))
+    .filter(Boolean)
+    .join(' / ')
 }
 
 /** One line per order for lists: "Latte ×2, Americano ×1". */

@@ -12,8 +12,8 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
 
 ### 2. Problem and scope
 
-- Luckin-style ordering: browse a 25-item menu, customise drinks (size, temperature, sweetness, milk,
-  espresso), order with a coupon, pay from a wallet, follow the queue, cancel for a refund until the
+- Luckin-style ordering: browse a 44-item menu, customise drinks (size, temperature, sweetness, milk,
+  espresso, flavour, topping), order with a coupon, pay from a wallet, follow the queue, cancel for a refund until the
   barista starts, pick up with a code. English and 简体中文.
 - Two roles: customer and barista (who also answers support requests).
 - An in-app assistant (Qwen, with a rule-based fallback) for suggestions, order questions and support.
@@ -23,7 +23,7 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
 - The brief asked for more than CRUD: one request crosses services, checks rules, changes state and
   returns an aggregated object. Here that is `POST /order/place`.
 - By the numbers: 6 services + gateway + Vue front end, 19 business rules, 19 acceptance tests,
-  7 governance capabilities, 83 unit tests, about 9,900 lines of Java (tests included) and 4,300 of Vue,
+  7 governance capabilities, 84 unit tests, about 9,900 lines of Java (tests included) and 4,300 of Vue,
   JavaScript and CSS.
 
 ### 3. Architecture and service split

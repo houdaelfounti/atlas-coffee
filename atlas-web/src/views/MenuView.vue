@@ -307,8 +307,14 @@ function showCart() {
         >
           <h2>{{ loc(s.name) }}</h2>
           <div class="product-grid">
-            <article v-for="d in s.drinks" :key="d.id" class="card product" :class="{ unavailable: !available(d) }">
-              <DrinkArt :art="d.image" :temp="artTemp(d)" :size="76" />
+            <article
+              v-for="(d, i) in s.drinks"
+              :key="d.id"
+              class="card product"
+              :class="{ unavailable: !available(d) }"
+              :style="{ '--i': Math.min(i, 8) }"
+            >
+              <DrinkArt :art="d.image" :temp="artTemp(d)" :options="defaultSelection(d)" :size="76" />
               <div class="product-body">
                 <div class="product-title">
                   <h3>{{ loc(d.name) }}</h3>
@@ -329,7 +335,7 @@ function showCart() {
                     @click="choose(d)"
                   >
                     {{ d.options.length ? t('menu.choose') : t('menu.add') }}
-                    <span v-if="quantityOf(d.id)" class="in-cart">{{ quantityOf(d.id) }}</span>
+                    <span v-if="quantityOf(d.id)" :key="quantityOf(d.id)" class="in-cart bump">{{ quantityOf(d.id) }}</span>
                   </button>
                 </div>
               </div>
@@ -386,10 +392,12 @@ function showCart() {
       </button>
     </aside>
 
+    <Transition name="cart-bar">
     <div v-if="cartCount" class="cart-bar">
-      <span>{{ t('cart.items', cartCount) }} · <strong>{{ money(estimatedTotal) }}</strong></span>
+      <span :key="cartCount" class="bump">{{ t('cart.items', cartCount) }} · <strong>{{ money(estimatedTotal) }}</strong></span>
       <button type="button" class="btn btn-primary btn-sm" @click="showCart">{{ t('cart.checkout') }}</button>
     </div>
+    </Transition>
 
     <OptionSheet
       v-if="sheetDrink"

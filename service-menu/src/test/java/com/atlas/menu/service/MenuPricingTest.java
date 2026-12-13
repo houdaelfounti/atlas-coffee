@@ -32,6 +32,8 @@ class MenuPricingTest {
     private static final long CAPPUCCINO = 4L;
     private static final long CARAMEL_MACCHIATO = 8L;
     private static final long CROISSANT = 22L;
+    private static final long SANDWICH = 24L;
+    private static final long BROWN_SUGAR_OAT_LATTE = 34L;
 
     @Autowired
     private MenuService menuService;
@@ -42,9 +44,9 @@ class MenuPricingTest {
 
         assertThat(latte.getUnitPrice()).isEqualByComparingTo("28.00");
         assertThat(latte.getOptions()).extracting(PricedOption::getGroup)
-                .containsExactly("SIZE", "TEMP", "SUGAR", "MILK", "SHOT");
+                .containsExactly("SIZE", "TEMP", "SUGAR", "MILK", "SHOT", "SYRUP");
         assertThat(latte.getOptions()).extracting(PricedOption::getCode)
-                .containsExactly("M", "ICED", "NONE", "WHOLE", "STANDARD");
+                .containsExactly("M", "ICED", "NONE", "WHOLE", "STANDARD", "NO_SYRUP");
         assertThat(latte.getName().getZh()).isEqualTo("拿铁");
     }
 
@@ -56,22 +58,43 @@ class MenuPricingTest {
         assertThat(latte.getUnitPrice()).isEqualByComparingTo("40.00");
         assertThat(latte.getLineTotal()).isEqualByComparingTo("80.00");
         assertThat(latte.getOptions()).extracting(PricedOption::getCode)
-                .containsExactly("L", "HOT", "NONE", "OAT", "EXTRA");
+                .containsExactly("L", "HOT", "NONE", "OAT", "EXTRA", "NO_SYRUP");
         assertThat(latte.getOptions()).extracting(PricedOption::getPriceDelta)
                 .usingElementComparator(BigDecimal::compareTo)
-                .containsExactly(new BigDecimal("4"), BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("3"), new BigDecimal("5"));
+                .containsExactly(new BigDecimal("4"), BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("3"), new BigDecimal("5"),
+                        BigDecimal.ZERO);
+    }
+
+    @Test
+    void extraLargeFlavourAndToppingAddUpToo() {
+        // Extra large +7, almond milk +3, vanilla +3, decaf +2 on a 28.00 Latte.
+        PricedItem latte = price(LATTE, 1, Map.of("SIZE", "XL", "MILK", "ALMOND", "SYRUP", "VANILLA", "SHOT", "DECAF"));
+        assertThat(latte.getUnitPrice()).isEqualByComparingTo("43.00");
+
+        // Cheese foam +5 on a 31.00 Brown Sugar Oat Latte; its recipe has no milk choice.
+        PricedItem brownSugar = price(BROWN_SUGAR_OAT_LATTE, 2, Map.of("TOPPING", "CHEESE_FOAM"));
+        assertThat(brownSugar.getUnitPrice()).isEqualByComparingTo("36.00");
+        assertThat(brownSugar.getLineTotal()).isEqualByComparingTo("72.00");
+        assertRejected(BROWN_SUGAR_OAT_LATTE, Map.of("MILK", "OAT"), ResultCode.OPTION_INVALID, "has no milk option");
+
+        // Warming is free; the sandwich is warmed unless the customer says otherwise.
+        PricedItem sandwich = price(SANDWICH, 1, null);
+        assertThat(sandwich.getUnitPrice()).isEqualByComparingTo("22.00");
+        assertThat(sandwich.getOptions()).extracting(PricedOption::getCode).containsExactly("WARM");
     }
 
     @Test
     void valuesTheItemDoesNotOfferAreRejected() {
         assertRejected(CAPPUCCINO, Map.of("TEMP", "ICED"), ResultCode.OPTION_INVALID, "Iced is not available for Cappuccino");
-        assertRejected(LATTE, Map.of("SIZE", "XL"), ResultCode.OPTION_INVALID, "Unknown size option XL");
+        assertRejected(LATTE, Map.of("SIZE", "XXL"), ResultCode.OPTION_INVALID, "Unknown size option XXL");
+        assertRejected(CAPPUCCINO, Map.of("SIZE", "XL"), ResultCode.OPTION_INVALID, "Extra large is not available for Cappuccino");
     }
 
     @Test
     void groupsTheItemDoesNotOfferAreRejected() {
         assertRejected(CROISSANT, Map.of("SIZE", "L"), ResultCode.OPTION_INVALID, "Butter Croissant has no size option");
-        assertRejected(LATTE, Map.of("TOPPING", "CREAM"), ResultCode.OPTION_INVALID, "Latte has no option TOPPING");
+        assertRejected(LATTE, Map.of("TOPPING", "CREAM"), ResultCode.OPTION_INVALID, "Latte has no topping option");
+        assertRejected(LATTE, Map.of("GLITTER", "GOLD"), ResultCode.OPTION_INVALID, "Latte has no option GLITTER");
     }
 
     @Test
@@ -93,11 +116,11 @@ class MenuPricingTest {
 
         // The service's full menu (what is cached); the season filter is applied after it, see SeasonalMenuTest.
         assertThat(menu.getCategories()).hasSize(7);
-        assertThat(menu.getDrinks()).hasSize(29);
-        assertThat(menu.getOptionGroups()).hasSize(5);
+        assertThat(menu.getDrinks()).hasSize(48);
+        assertThat(menu.getOptionGroups()).hasSize(8);
         DrinkVO latte = menu.getDrinks().stream().filter(d -> d.getId() == LATTE).findFirst().orElseThrow();
         assertThat(latte.getName().getEn()).isEqualTo("Latte");
-        assertThat(latte.getOptions()).hasSize(5);
+        assertThat(latte.getOptions()).hasSize(6);
         assertThat(latte.getTags()).containsExactly("BEST_SELLER");
         DrinkVO cappuccino = menuService.getDrink(CAPPUCCINO);
         assertThat(cappuccino.getOptions().get(1).getValues()).containsExactly("HOT");

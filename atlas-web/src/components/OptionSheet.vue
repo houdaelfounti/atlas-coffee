@@ -70,7 +70,7 @@ onBeforeUnmount(() => {
         <button type="button" class="sheet-close" :aria-label="t('sheet.close')" @click="emit('close')">×</button>
 
         <header class="sheet-head">
-          <DrinkArt :art="drink.image" :temp="artTemp(drink, selection)" :size="104" />
+          <DrinkArt :art="drink.image" :temp="artTemp(drink, selection)" :options="selection" :size="112" />
           <div>
             <h2 :id="titleId">{{ loc(drink.name) }}</h2>
             <p v-if="locOther(drink.name)" class="alt-name">{{ locOther(drink.name) }}</p>
@@ -100,7 +100,7 @@ onBeforeUnmount(() => {
 
         <footer class="sheet-foot">
           <div class="sheet-summary">
-            <strong class="sheet-price">{{ money(total) }}</strong>
+            <strong :key="total" class="sheet-price bump">{{ money(total) }}</strong>
             <span class="muted small">{{ optionsSummary(chosen) }}</span>
           </div>
           <div class="stepper" role="group" :aria-label="t('sheet.quantity')">

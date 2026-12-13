@@ -53,7 +53,7 @@ class SeasonalMenuTest {
 
         MenuVO menu = controller.menu().getData();
 
-        assertThat(menu.getDrinks()).hasSize(25).noneMatch(d -> d.getSeason() != null);
+        assertThat(menu.getDrinks()).hasSize(44).noneMatch(d -> d.getSeason() != null);
         assertThat(menu.getCategories()).hasSize(6).noneMatch(c -> c.getCode().equals("SEASONAL")); // no empty tab
         assertThat(controller.catalog().getData()).extracting(CatalogItemDTO::getId).doesNotContain(GINGERBREAD_LATTE);
         // A saved link still opens the item, marked not on sale; the cached copy stays as it was.
@@ -70,7 +70,7 @@ class SeasonalMenuTest {
         MenuVO menu = controller.menu().getData();
         DrinkVO gingerbread = controller.getById(GINGERBREAD_LATTE).getData();
 
-        assertThat(menu.getDrinks()).hasSize(29);
+        assertThat(menu.getDrinks()).hasSize(48);
         assertThat(menu.getCategories()).hasSize(7);
         assertThat(menu.getDrinks().get(0).getCategory()).isEqualTo("SEASONAL"); // first category on the menu
         assertThat(gingerbread.getOnSale()).isTrue();
@@ -85,7 +85,7 @@ class SeasonalMenuTest {
     void whenServicePromoIsDownTheRegularMenuStillWorks() {
         when(promoClient.seasons()).thenThrow(new IllegalStateException("connection refused"));
 
-        assertThat(controller.menu().getData().getDrinks()).hasSize(25);
+        assertThat(controller.menu().getData().getDrinks()).hasSize(44);
         assertThat(price(AMERICANO).getUnitPrice()).isEqualByComparingTo("22.00");
         assertThatThrownBy(() -> price(GINGERBREAD_LATTE)).isInstanceOf(BizException.class);
     }
