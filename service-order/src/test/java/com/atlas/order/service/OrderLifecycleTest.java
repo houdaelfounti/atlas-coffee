@@ -6,6 +6,7 @@ import com.atlas.common.result.Result;
 import com.atlas.common.result.ResultCode;
 import com.atlas.order.client.CouponClient;
 import com.atlas.order.client.MenuClient;
+import com.atlas.order.client.PromoClient;
 import com.atlas.order.client.RewardsClient;
 import com.atlas.order.client.UserClient;
 import com.atlas.order.entity.Order;
@@ -76,6 +77,8 @@ class OrderLifecycleTest {
     private MenuClient menuClient;
     @MockBean
     private RewardsClient rewardsClient;
+    @MockBean
+    private PromoClient promoClient;
     @Autowired
     private RewardsCreditor rewardsCreditor;
 
@@ -233,7 +236,7 @@ class OrderLifecycleTest {
     @Test
     void pickupCreditsTheBeansOnce() {
         Order order = readyOrder();
-        when(rewardsClient.earn(order.getUserId(), order.getOrderNo(), PAID_AMOUNT))
+        when(rewardsClient.earn(order.getUserId(), order.getOrderNo(), PAID_AMOUNT, 100))
                 .thenReturn(Result.ok(new BeansEarnedDTO(true, 30, "GREEN")));
 
         OrderVO picked = lifecycle.pickup(order.getOrderNo(), order.getPickupCode());
@@ -242,13 +245,13 @@ class OrderLifecycleTest {
         assertThat(picked.beansEarned()).isEqualTo(30);
         // Confirmed, so the retry job leaves it alone.
         rewardsCreditor.retryPending();
-        verify(rewardsClient, times(1)).earn(anyLong(), eq(order.getOrderNo()), any());
+        verify(rewardsClient, times(1)).earn(anyLong(), eq(order.getOrderNo()), any(), anyInt());
     }
 
     @Test
     void pickupDoesNotWaitForRewardsAndTheRetryJobCreditsLater() {
         Order order = readyOrder();
-        when(rewardsClient.earn(anyLong(), eq(order.getOrderNo()), any()))
+        when(rewardsClient.earn(anyLong(), eq(order.getOrderNo()), any(), anyInt()))
                 .thenReturn(Result.fail(ResultCode.SERVICE_UNAVAILABLE.getCode(), "The user service is unavailable"));
 
         OrderVO picked = lifecycle.pickup(order.getOrderNo(), order.getPickupCode());
@@ -257,23 +260,73 @@ class OrderLifecycleTest {
         assertThat(picked.beansEarned()).isNull();
 
         // service-user is back: the job credits the order, once.
-        when(rewardsClient.earn(anyLong(), eq(order.getOrderNo()), any()))
+        when(rewardsClient.earn(anyLong(), eq(order.getOrderNo()), any(), anyInt()))
                 .thenReturn(Result.ok(new BeansEarnedDTO(true, 30, "GREEN")));
         rewardsCreditor.retryPending();
         rewardsCreditor.retryPending();
         assertThat(orderMapper.selectById(order.getId()).getBeansEarned()).isEqualTo(30);
-        verify(rewardsClient, times(2)).earn(anyLong(), eq(order.getOrderNo()), any());
+        verify(rewardsClient, times(2)).earn(anyLong(), eq(order.getOrderNo()), any(), anyInt());
     }
 
     @Test
     void customersWhoHaveNotJoinedAreNotRetried() {
         Order order = readyOrder();
-        when(rewardsClient.earn(anyLong(), eq(order.getOrderNo()), any()))
+        when(rewardsClient.earn(anyLong(), eq(order.getOrderNo()), any(), anyInt()))
                 .thenReturn(Result.ok(BeansEarnedDTO.notMember()));
 
         assertThat(lifecycle.pickup(order.getOrderNo(), order.getPickupCode()).beansEarned()).isZero();
         rewardsCreditor.retryPending();
-        verify(rewardsClient, times(1)).earn(anyLong(), eq(order.getOrderNo()), any());
+        verify(rewardsClient, times(1)).earn(anyLong(), eq(order.getOrderNo()), any(), anyInt());
+    }
+
+    // ---------------------------------------------------------------- event bean boost (BR-19)
+
+    @Test
+    void aDoubleBeansDayIsRecordedAtPaymentAndUsedAtPickup() {
+        Order order = createdOrder();
+        when(userClient.deductBalance(order.getUserId(), PAID_AMOUNT)).thenReturn(Result.ok(true));
+        when(promoClient.boost()).thenReturn(Result.ok(200));
+        when(rewardsClient.earn(order.getUserId(), order.getOrderNo(), PAID_AMOUNT, 200))
+                .thenReturn(Result.ok(new BeansEarnedDTO(true, 60, "GREEN")));
+
+        OrderVO paid = lifecycle.pay(order.getOrderNo(), order.getUserId());
+        assertThat(paid.beanBoost()).isEqualTo(200);
+
+        // The event may be over by pickup: the boost recorded at payment still applies.
+        when(promoClient.boost()).thenReturn(Result.ok(100));
+        markReady(order);
+        OrderVO picked = lifecycle.pickup(order.getOrderNo(), orderMapper.selectById(order.getId()).getPickupCode());
+        assertThat(picked.beansEarned()).isEqualTo(60);
+        verify(rewardsClient).earn(order.getUserId(), order.getOrderNo(), PAID_AMOUNT, 200);
+    }
+
+    @Test
+    void paymentGoesThroughWithoutBoostWhenPromoIsDown() {
+        Order order = createdOrder();
+        when(userClient.deductBalance(order.getUserId(), PAID_AMOUNT)).thenReturn(Result.ok(true));
+        when(promoClient.boost()).thenReturn(Result.fail(ResultCode.SERVICE_UNAVAILABLE.getCode(), "down"));
+
+        OrderVO paid = lifecycle.pay(order.getOrderNo(), order.getUserId());
+
+        assertThat(paid.status()).isEqualTo(PAID.name());
+        assertThat(paid.pickupCode()).isNotNull();
+        assertThat(paid.beanBoost()).isEqualTo(100);
+    }
+
+    private Order createdOrder() {
+        Order order = paidOrder(LocalDateTime.now(), 1);
+        orderMapper.update(null, new LambdaUpdateWrapper<Order>()
+                .eq(Order::getId, order.getId())
+                .set(Order::getStatus, CREATED.name())
+                .set(Order::getPickupCode, null)
+                .set(Order::getPayTime, null));
+        return orderMapper.selectById(order.getId());
+    }
+
+    private void markReady(Order order) {
+        orderMapper.update(null, new LambdaUpdateWrapper<Order>()
+                .eq(Order::getId, order.getId())
+                .set(Order::getStatus, READY.name()));
     }
 
     private Order readyOrder() {

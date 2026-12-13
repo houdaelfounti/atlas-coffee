@@ -21,7 +21,7 @@ public class BeanEntry {
 
     private Long userId;
 
-    /** EARN (an order), BONUS (welcome) or REDEEM (beans exchanged for a coupon). */
+    /** EARN (an order), BONUS (welcome gift or an event gift such as an advent door) or REDEEM (beans exchanged for a coupon). */
     private String kind;
 
     /** Positive when earned, negative when spent. */
@@ -30,10 +30,10 @@ public class BeanEntry {
     /** What makes the change unique: the order number, welcome:&lt;user&gt; or redeem:&lt;user&gt;:&lt;request&gt;. */
     private String refNo;
 
-    /** What the Rewards page shows: the order number, WELCOME or the reward code. */
+    /** What the Rewards page shows: the order number, WELCOME, ADVENT:&lt;door&gt; or the reward code. */
     private String note;
 
-    /** REDEEM only: the coupon it created. */
+    /** REDEEM and gifts with a coupon: the coupon it created. */
     private Long couponId;
 
     private LocalDateTime createTime;

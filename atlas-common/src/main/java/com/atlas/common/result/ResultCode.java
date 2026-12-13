@@ -33,7 +33,9 @@ public enum ResultCode {
     TICKET_LIMIT(1013, "You already have the maximum number of open support requests"),
     TICKET_CLOSED(1014, "This support request is closed"),
     NOT_A_MEMBER(1015, "Join Atlas Rewards first"),
-    INSUFFICIENT_BEANS(1016, "Not enough beans for this reward");
+    INSUFFICIENT_BEANS(1016, "Not enough beans for this reward"),
+    EVENT_NOT_ACTIVE(1017, "No event is running right now"),
+    DOOR_NOT_OPEN(1018, "This door cannot be opened today");
 
     private final int code;
     private final String message;

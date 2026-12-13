@@ -57,6 +57,13 @@ spring:
             - Path=/api/rewards/me,/api/rewards/join,/api/rewards/redeem/*
           filters:
             - StripPrefix=1
+        # Seasonal events: today's event and the advent calendar. /promo/internal/** (seasons, boost) is not routed.
+        - id: promo
+          uri: lb://service-promo
+          predicates:
+            - Path=/api/promo/events/current,/api/promo/advent,/api/promo/advent/open/*
+          filters:
+            - StripPrefix=1
         - id: menu
           uri: lb://service-menu
           predicates:

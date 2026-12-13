@@ -33,11 +33,19 @@ public class RewardsRules {
      * paid, so they lower the beans too; a fully discounted order earns nothing.
      */
     public int beansFor(BigDecimal paid, MemberLevel level) {
+        return beansFor(paid, level, 100);
+    }
+
+    /**
+     * With an event's boost on top (BR-19): 200 doubles the beans. The level's and the event's percentages
+     * multiply and the result is rounded down once: ¥33.90 on a double-beans day is 66 at Green, 79 at Gold.
+     */
+    public int beansFor(BigDecimal paid, MemberLevel level, int boostPercent) {
         if (paid == null || paid.signum() <= 0) {
             return 0;
         }
-        int base = paid.setScale(0, RoundingMode.DOWN).intValueExact();
-        return base * earnPercent(level) / 100;
+        long base = paid.setScale(0, RoundingMode.DOWN).longValueExact();
+        return (int) (base * earnPercent(level) * boostPercent / 10_000);
     }
 
     /** Beans still to earn for Gold; 0 when already there. */

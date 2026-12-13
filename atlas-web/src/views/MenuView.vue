@@ -11,6 +11,8 @@ import { artTemp, chosenOptions, defaultSelection, hasSurcharges, indexGroups, u
 import DrinkArt from '../components/DrinkArt.vue'
 import OptionSheet from '../components/OptionSheet.vue'
 import { beansFor, loadRewards, rewards } from '../rewards'
+import { boostToday, loadEvent } from '../events'
+import EventBanner from '../components/EventBanner.vue'
 
 // BR-03, also enforced by the order service: per item (all options together) and per order.
 const MAX_PER_ITEM = 10
@@ -40,6 +42,7 @@ async function load() {
     // Three services behind one gateway, in parallel. The store status and coupons are optional.
     // Rewards only feed the "you will earn" line, so they load on the side.
     loadRewards()
+    loadEvent()
     const [menuData, storeStatus, myCoupons] = await Promise.all([
       api.drinks(),
       api.store().catch(() => null),
@@ -230,8 +233,9 @@ const storeClosed = computed(() => store.value && !store.value.openNow)
 const earnPreview = computed(() => {
   const status = rewards.status
   if (!status) return 0
-  return beansFor(estimatedTotal.value, status.member ? status.earnPercent : 100)
+  return beansFor(estimatedTotal.value, status.member ? status.earnPercent : 100, boostToday())
 })
+const doubleBeans = computed(() => boostToday() > 100)
 
 async function placeOrder() {
   placing.value = true
@@ -280,6 +284,8 @@ function showCart() {
         </p>
       </div>
 
+      <EventBanner />
+
       <p v-if="storeClosed" class="notice notice-warn">{{ t('store.closedNotice', { hours: storeHours(store) }) }}</p>
 
       <div v-if="loading" class="product-grid">
@@ -306,6 +312,7 @@ function showCart() {
               <div class="product-body">
                 <div class="product-title">
                   <h3>{{ loc(d.name) }}</h3>
+                  <span v-if="d.season" class="tag tag-seasonal">{{ t('event.seasonal') }}</span>
                   <span v-for="tag in d.tags" :key="tag" class="tag" :class="`tag-${tag.toLowerCase()}`">
                     {{ t(`menu.tags.${tag}`) }}
                   </span>
@@ -370,7 +377,7 @@ function showCart() {
       </dl>
       <p class="muted small">{{ t('cart.note') }}</p>
       <p v-if="cart.lines.length && earnPreview" class="earn-note small">
-        <template v-if="rewards.status.member">{{ t('cart.earnBeans', { beans: earnPreview }) }}</template>
+        <template v-if="rewards.status.member">{{ t(doubleBeans ? 'cart.earnBeansDouble' : 'cart.earnBeans', { beans: earnPreview }) }}</template>
         <RouterLink v-else to="/rewards">{{ t('cart.joinToEarn', { beans: earnPreview }) }}</RouterLink>
       </p>
 

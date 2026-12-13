@@ -37,6 +37,7 @@ final class Fallbacks {
         return switch (service) {
             case "service-menu" -> "The menu service";
             case "service-user" -> "The user service";
+            case "service-promo" -> "The promotions service";
             default -> service;
         };
     }

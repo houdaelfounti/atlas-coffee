@@ -3,6 +3,7 @@
 -- Option defaults are free, so an item's base price is the price with its default options.
 
 INSERT INTO t_category (code, name_en, name_zh, sort_order) VALUES
+('SEASONAL',   'Seasonal specials', '季节限定', 0),
 ('SIGNATURE',  'Signatures',     '招牌推荐', 1),
 ('COFFEE',     'Classic coffee', '经典咖啡', 2),
 ('FRUIT',      'Fruity coffee',  '果味咖啡', 3),
@@ -115,6 +116,22 @@ INSERT INTO t_drink (id, category, name_en, name_zh, desc_en, desc_zh, image, ta
      'Baked New York style cheesecake', '纽约风格烘烤芝士蛋糕',
      'cheesecake', 'NEW', 20.00, 12, TRUE, 4);
 
+-- Seasonal items: on sale only while service-promo runs their season (here the 12 Days of Christmas).
+-- Outside it they stay in the database but are hidden from the menu and refused at checkout.
+INSERT INTO t_drink (id, category, name_en, name_zh, desc_en, desc_zh, image, tags, price, stock, on_sale, sort_order, season) VALUES
+(26, 'SEASONAL', 'Gingerbread Latte', '姜饼拿铁',
+     'Espresso, steamed milk, gingerbread syrup and a pinch of spice', '浓缩咖啡、热牛奶与姜饼糖浆，撒上一点香料',
+     'gingerbread', 'NEW', 32.00, 40, TRUE, 1, 'CHRISTMAS'),
+(27, 'SEASONAL', 'Peppermint Mocha', '薄荷摩卡',
+     'Dark chocolate mocha with a cool peppermint finish', '黑巧克力摩卡，带清凉薄荷尾韵',
+     'peppermint', 'NEW', 33.00, 40, TRUE, 2, 'CHRISTMAS'),
+(28, 'SEASONAL', 'Chestnut Praline Latte', '栗子榛果拿铁',
+     'Roasted chestnut and caramelised praline with espresso and milk', '烤栗子与焦糖榛果，配浓缩咖啡和牛奶',
+     'chestnut', 'NEW', 34.00, 30, TRUE, 3, 'CHRISTMAS'),
+(29, 'SEASONAL', 'Christmas Stollen', '圣诞史多伦',
+     'German fruit bread with marzipan and a snow of icing sugar', '德式水果面包，内含杏仁膏，撒满糖霜',
+     'stollen', 'NEW', 18.00, 20, TRUE, 4, 'CHRISTMAS');
+
 -- Option sets used below:
 --   SIZE  M,L (Medium)            TEMP  ICED,LESS_ICE,HOT  /  ICED,LESS_ICE (iced only)  /  HOT (hot only)
 --   SUGAR NONE,LESS,STANDARD      MILK  WHOLE,OAT,COCONUT  /  WHOLE,OAT                 SHOT STANDARD,EXTRA
@@ -170,4 +187,11 @@ INSERT INTO t_drink_option (drink_id, group_code, value_codes, default_code) VAL
 (19, 'MILK', 'WHOLE,OAT', 'WHOLE'),
 -- 20 Strawberry Milk, 21 Sparkling Lemonade (iced only)
 (20, 'SIZE', 'M,L', 'M'), (20, 'TEMP', 'ICED,LESS_ICE', 'ICED'), (20, 'SUGAR', 'LESS,STANDARD', 'STANDARD'),
-(21, 'SIZE', 'M,L', 'M'), (21, 'TEMP', 'ICED,LESS_ICE', 'ICED'), (21, 'SUGAR', 'NONE,LESS,STANDARD', 'LESS');
+(21, 'SIZE', 'M,L', 'M'), (21, 'TEMP', 'ICED,LESS_ICE', 'ICED'), (21, 'SUGAR', 'NONE,LESS,STANDARD', 'LESS'),
+-- 26 to 28 Christmas drinks (29 Stollen has no options)
+(26, 'SIZE', 'M,L', 'M'), (26, 'TEMP', 'ICED,LESS_ICE,HOT', 'HOT'), (26, 'SUGAR', 'LESS,STANDARD', 'STANDARD'),
+(26, 'MILK', 'WHOLE,OAT,COCONUT', 'WHOLE'), (26, 'SHOT', 'STANDARD,EXTRA', 'STANDARD'),
+(27, 'SIZE', 'M,L', 'M'), (27, 'TEMP', 'ICED,LESS_ICE,HOT', 'HOT'), (27, 'SUGAR', 'LESS,STANDARD', 'STANDARD'),
+(27, 'MILK', 'WHOLE,OAT', 'WHOLE'), (27, 'SHOT', 'STANDARD,EXTRA', 'STANDARD'),
+(28, 'SIZE', 'M,L', 'M'), (28, 'TEMP', 'ICED,LESS_ICE,HOT', 'HOT'), (28, 'SUGAR', 'LESS,STANDARD', 'STANDARD'),
+(28, 'MILK', 'WHOLE,OAT', 'WHOLE'), (28, 'SHOT', 'STANDARD,EXTRA', 'STANDARD');

@@ -3,6 +3,8 @@ package com.atlas.user.controller;
 import com.atlas.common.auth.Caller;
 import com.atlas.common.constant.AuthHeaders;
 import com.atlas.common.dto.BeansEarnedDTO;
+import com.atlas.common.dto.GrantDTO;
+import com.atlas.common.dto.GrantRequest;
 import com.atlas.common.result.Result;
 import com.atlas.user.service.RewardsService;
 import com.atlas.user.vo.RedeemVO;
@@ -43,7 +45,14 @@ public class RewardsController {
 
     @PostMapping("/earn")
     public Result<BeansEarnedDTO> earn(@RequestParam Long userId, @RequestParam String orderNo,
-                                       @RequestParam BigDecimal amount) {
-        return Result.ok(rewardsService.earn(userId, orderNo, amount));
+                                       @RequestParam BigDecimal amount,
+                                       @RequestParam(defaultValue = "100") int boost) {
+        return Result.ok(rewardsService.earn(userId, orderNo, amount, boost));
+    }
+
+    /** Internal (service-promo, not routed by the gateway): bonus beans and/or a coupon, once per ref. */
+    @PostMapping("/grant")
+    public Result<GrantDTO> grant(@RequestBody GrantRequest request) {
+        return Result.ok(rewardsService.grant(request));
     }
 }

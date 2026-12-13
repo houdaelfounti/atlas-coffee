@@ -52,4 +52,7 @@ public class Order {
 
     /** Beans credited at pickup; null until service-user confirmed it (see RewardsCreditor). */
     private Integer beansEarned;
+
+    /** Event bean boost recorded at payment (200 = double beans); null before payment. */
+    private Integer beanBoost;
 }

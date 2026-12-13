@@ -23,6 +23,8 @@ CREATE TABLE IF NOT EXISTS t_order (
     -- Atlas Rewards: beans credited for this order at pickup. NULL = not credited yet (the retry job
     -- tries again), 0 = nothing to credit (not a member, or nothing paid).
     beans_earned    INT,
+    -- Event bonus recorded at payment (BR-19): 200 = double beans; NULL before payment (= 100).
+    bean_boost      INT,
     CONSTRAINT uk_order_no UNIQUE (order_no)
 );
 CREATE INDEX IF NOT EXISTS idx_order_user ON t_order (user_id);

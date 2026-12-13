@@ -7,8 +7,13 @@ import { isBarista, session } from './session'
 import { startOrderAlerts, stopOrderAlerts } from './orderAlerts'
 import { resetForUser, startTicketPolling, stopTicketPolling } from './assistant'
 import { resetRewards } from './rewards'
+import { season, startEvents, stopEvents } from './events'
+import SeasonalDecor from './components/SeasonalDecor.vue'
 
 const customer = computed(() => !!(session.token && session.user && !isBarista()))
+
+// The seasonal theme is for everyone who is logged in (staff see the festive look too).
+watchEffect(() => (session.token ? startEvents() : stopEvents()))
 
 // Customers hear about a ready order and a staff reply on any page; baristas have their own pages.
 watchEffect(() => {
@@ -31,4 +36,5 @@ watchEffect(() => {
   </main>
   <ChatWidget v-if="customer" />
   <ToastHost />
+  <SeasonalDecor v-if="season.event?.theme === 'christmas'" />
 </template>

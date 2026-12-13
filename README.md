@@ -6,8 +6,10 @@ sweetness, milk, espresso), order with a coupon, pay from a wallet and get a pic
 alert when the drink is ready; until the barista starts, they can cancel for a full refund. An in-app
 assistant suggests drinks from their history, answers questions about orders and opening hours, and
 passes problems to staff as support requests. Members of **Atlas Rewards** earn beans on every order they
-pick up and exchange them for coupons and free drinks. Baristas work through a live queue, answer support
-requests, and hand drinks over against the customer's code. The front end is in English and 简体中文.
+pick up and exchange them for coupons and free drinks. Seasonal events change the whole app: at
+Christmas a festive theme, four holiday items on the menu, an advent calendar with a gift behind each
+day's door, and double-beans days. Baristas work through a live queue, answer support requests, and hand
+drinks over against the customer's code. The front end is in English and 简体中文.
 
 Built as the capstone project for the course *Architecture-Based Software Development*. The goal is
 not CRUD: one order crosses three services, passes twelve business rules, changes state in each of them
@@ -24,6 +26,7 @@ balancing, gateway, flow control, circuit breaking, caching) that can be seen wo
 - [Menu, options and languages](#menu-options-and-languages)
 - [Assistant and support](#assistant-and-support)
 - [Atlas Rewards](#atlas-rewards)
+- [Seasonal events](#seasonal-events)
 - [API](#api)
 - [Business rules and order lifecycle](#business-rules-and-order-lifecycle)
 - [Testing](#testing)
@@ -41,6 +44,7 @@ flowchart TB
     gw -->|lb://service-menu| menu["service-menu<br/>:8081"]
     gw -->|lb://service-order| order["service-order<br/>:8091 · Sentinel"]
     gw -->|lb://service-assistant| assistant["service-assistant<br/>:8101 · Sentinel"]
+    gw -->|lb://service-promo| promo["service-promo<br/>:8111 · event calendar"]
     order -->|"OpenFeign + LoadBalancer"| user
     order -->|"OpenFeign + LoadBalancer"| menu
     assistant -->|"OpenFeign: catalog"| menu
@@ -48,14 +52,18 @@ flowchart TB
     assistant -->|"OpenFeign: names"| user
     assistant -.->|"HTTPS, optional"| qwen(["Qwen<br/>Alibaba Cloud Model Studio"])
     order -.->|"OpenFeign: beans at pickup, retried"| user
+    menu -.->|"OpenFeign: seasons (cached 30 s)"| promo
+    order -.->|"OpenFeign: bean boost at payment"| promo
+    promo -->|"OpenFeign: door gifts"| user
     user --> mysql[("MySQL 8<br/>users · wallets · coupons · beans")]
     menu --> h2m[("H2<br/>menu · options · stock")]
     menu --> redis[("Redis 7<br/>menu cache")]
     order --> h2o[("H2<br/>orders")]
     assistant --> h2a[("H2<br/>support requests")]
+    promo --> h2p[("H2<br/>opened advent doors")]
 ```
 
-All services register in **Nacos** (registry). service-order and service-assistant also read live
+All services register in **Nacos** (registry). service-order, service-assistant and service-promo also read live
 settings from Nacos Config and report to the **Sentinel Dashboard**. `atlas-common` is a shared library (result envelope,
 error codes, JWT, cross-service DTOs), not a service.
 
@@ -66,6 +74,7 @@ error codes, JWT, cross-service DTOs), not a service.
 | `service-menu` | Provider | 8081 | Menu, options, prices, stock, Redis cache |
 | `service-order` | Orchestrator | 8091 | Order flow, pricing, payment, pickup code, lifecycle, timeout job |
 | `service-assistant` | Consumer | 8101 | Chat assistant (Qwen with a rule-based fallback), suggestions, support requests |
+| `service-promo` | Provider and consumer | 8111 | Seasonal event calendar, advent doors, double-beans days |
 | `atlas-common` | Library | | `Result`, `ResultCode`, `BizException`, `JwtUtil`, DTOs |
 | `atlas-web` | Front end | 5173 | Customer pages and the barista queue |
 
@@ -106,15 +115,16 @@ sequenceDiagram
 
 | Capability | How | Where to see it |
 |---|---|---|
-| Registry and discovery | Nacos; every service registers under its module name | Nacos console > Service list: 5 services, service-user with 2 instances |
-| Config center, live refresh | Nacos Config `service-order.yaml`: opening hours, the order QPS limit and the prep time per item. `service-assistant.yaml`: model on/off, model name, chat limit | Edit and publish in the console: service-order logs `Store hours changed from Nacos Config`, `Sentinel rules reloaded`, `Prep time changed from Nacos Config`; the customer's wait estimate follows. Switching the model off makes the chat answer with rules at once; no restart |
+| Registry and discovery | Nacos; every service registers under its module name | Nacos console > Service list: 6 services, service-user with 2 instances |
+| Config center, live refresh | Nacos Config `service-order.yaml`: opening hours, the order QPS limit and the prep time per item. `service-assistant.yaml`: model on/off, model name, chat limit. `service-promo.yaml`: event dates and double-beans days | Edit and publish in the console: service-order logs `Store hours changed from Nacos Config`, `Sentinel rules reloaded`, `Prep time changed from Nacos Config`; the customer's wait estimate follows. Switching the model off makes the chat answer with rules at once. Changing the Christmas dates switches the theme, the holiday menu and the doors on or off (`Events changed from Nacos Config`); no restart |
 | Load balancing | Spring Cloud LoadBalancer (round robin) behind OpenFeign and the gateway's `lb://` routes | `GET /api/order/lb/port`: the service-user port alternates 8071 / 8072 |
 | API gateway | Spring Cloud Gateway: public routes only, JWT check, strips client-sent identity headers, CORS | No token: HTTP 401; internal endpoints such as `/api/menu/stock/deduct`: 404 |
 | Flow control | Sentinel flow rules on `placeOrder` (5 QPS) and on chat messages, `assistantChat` (5 QPS: the model costs money per call) | A burst of orders: "The store is busy" (code 429); dashboard shows blocked QPS |
 | Circuit breaking and fallback | Sentinel degrade rules on the menu-price and user-lookup Feign calls (error ratio > 50 % of at least 3 calls in 10 s, open 10 s); Feign fallback factories. A degrade rule on the language-model call, `assistantLlm` (open 30 s), with the rule-based assistant as fallback | Stop service-menu: 3 × "unavailable", then "(circuit open)" without calling it; recovers after restart. Model unreachable: the chat answers with rules ("basic answers"), then logs `circuit breaker OPEN, model call skipped` |
 | Caching | Spring Cache on Redis for the menu (`menu::drinks`, `menu::<id>`, TTL 10 min), cleared on every stock change; a cache read error counts as a miss, so the menu works without Redis | First read logs `Cache miss: loading drink 1`, the next one does not; `redis-cli ttl menu::1` |
 | Compensation | Reverse-order undo of stock and coupon, guarded by a conditional status update so nothing is restored twice | Cancel the same order 5 times in parallel: stock restored once |
-| Retry with idempotency | Beans are credited at pickup with a best-effort Feign call; if service-user is down the pickup still succeeds and `RewardsRetryJob` credits the order later. service-user credits each order number once (unique key), so retries never double the beans | Stop service-user, hand over an order: log `beans not credited yet`; start it again: `Rewards retry job: credited 1 picked-up order(s)` |
+| Graceful degradation | service-promo is optional: service-menu fails closed (holiday items hidden and refused while it cannot ask), service-order pays without the boost (fallback 100 %), the front end drops the theme | Stop service-promo: the regular menu and payment keep working; logs `seasonal items hidden until it answers`, `no event bean boost, service-promo unavailable`; back on its own within 30 s of a restart (`service-promo reachable again`) |
+| Retry with idempotency | Beans are credited at pickup with a best-effort Feign call; if service-user is down the pickup still succeeds and `RewardsRetryJob` credits the order later. service-user credits each order number once (unique key), so retries never double the beans. Advent gifts work the same way: service-user gives each door's gift once per customer (`advent:<event>:<day>:<user>`), so a lost answer is fixed by opening the door again | Stop service-user, hand over an order: log `beans not credited yet`; start it again: `Rewards retry job: credited 1 picked-up order(s)` |
 
 `scripts/demo.mjs` triggers each of these from the command line (see [Testing](#testing)).
 
@@ -129,7 +139,7 @@ sequenceDiagram
 | Flow control, circuit breaking | Sentinel + Sentinel Dashboard | 1.8.6 |
 | Gateway | Spring Cloud Gateway (reactive) | from Spring Cloud 2022.0.0 |
 | Persistence | MyBatis-Plus (`mybatis-plus-spring-boot3-starter`) | 3.5.5 |
-| Databases | MySQL (service-user), H2 in MySQL mode (menu, order) | 8.0, 2.1 |
+| Databases | MySQL (service-user), H2 in MySQL mode (menu, order, assistant, promo) | 8.0, 2.1 |
 | Cache | Redis + Spring Cache | 7 |
 | Auth | JWT (jjwt), BCrypt passwords | 0.12.6 |
 | Front end | Vue, Vue Router, vue-i18n, Axios, Vite | 3.5, 4.6, 11, 1.x, 7 |
@@ -147,7 +157,7 @@ The Spring versions are fixed by the course.
 ```bash
 docker compose up -d
 docker compose ps        # wait until mysql, redis and nacos are "healthy" (Nacos takes about a minute)
-nacos/publish.sh         # once: publishes nacos/*.yaml (service-order, service-assistant) to Nacos Config
+nacos/publish.sh         # once: publishes nacos/*.yaml (service-order, service-assistant, service-promo) to Nacos Config
 ```
 
 The MySQL schema and seed data in `db/init` are loaded when the volume is first created.
@@ -163,6 +173,7 @@ mvn clean install
 
 ```bash
 java -jar service-user/target/service-user-1.0-SNAPSHOT.jar
+java -jar service-promo/target/service-promo-1.0-SNAPSHOT.jar
 java -jar service-menu/target/service-menu-1.0-SNAPSHOT.jar
 java -jar service-order/target/service-order-1.0-SNAPSHOT.jar
 java -jar service-assistant/target/service-assistant-1.0-SNAPSHOT.jar
@@ -212,6 +223,7 @@ development-only key, so the project runs out of the box; set a real secret anyw
 | 8081 | service-menu |
 | 8091 | service-order |
 | 8101 | service-assistant |
+| 8111 | service-promo |
 | 3307 | MySQL (root / root, database `atlas_user`) |
 | 6379 | Redis |
 | 8848 (+ 9848, 9849 gRPC) | Nacos, console http://localhost:8848/nacos (auth disabled) |
@@ -235,8 +247,10 @@ All passwords are `123456`.
 | `BIG30` | 3 | ¥30 | ¥200 | Valid, high minimum |
 
 The menu has 25 items in six categories (Signatures, Classic coffee, Fruity coffee, Tea & matcha,
-Non-coffee, Bakery); all of them are in `service-menu/src/main/resources/data.sql`. The ones the
-demos and tests rely on:
+Non-coffee, Bakery), plus four Christmas items (ids 26 to 29: Gingerbread Latte, Peppermint Mocha,
+Chestnut Praline Latte, Christmas Stollen) in a seventh category, Seasonal specials, shown only while the
+Christmas event runs. All of them are in `service-menu/src/main/resources/data.sql`. The ones the demos
+and tests rely on:
 
 | Item | Id | Base price | Stock | Note |
 |---|---|---|---|---|
@@ -327,6 +341,33 @@ The catalogue and thresholds are in `atlas.rewards.*` (service-user `application
 (`t_member`, `t_bean_ledger`) are created by service-user at start-up if missing, so an existing MySQL
 volume needs no migration step.
 
+## Seasonal events
+
+**service-promo** owns a calendar of seasonal events. The first one is **12 Days of Christmas**
+(Dec 14 to 25 by default). While an event runs:
+
+- **The app dresses up.** The front end reads `GET /promo/events/current` and puts the event's theme on
+  the page: a garland under the header, light snowfall (off for people who ask their system for less
+  motion), a banner on the menu and the Rewards page, and a ★ link to the event page.
+- **Holiday menu.** Items with `season = CHRISTMAS` appear in a Seasonal specials category at the top
+  of the menu. service-menu asks service-promo which seasons are on (cached 30 s); outside the event they
+  are hidden and an order for them is refused (1003), even from an old link. The Redis cache keeps the
+  whole menu; the season filter runs after it, so a season change needs no cache flush.
+- **Advent calendar.** One door a day for Atlas Rewards members, opened only on its own day (store time),
+  once. Behind each: bonus beans, a coupon, or both (12 doors: 10 to 50 beans; ¥3 to ¥12 coupons valid 3 to
+  7 days). service-user grants the gift idempotently per customer and door; service-promo then records the
+  opened door. If the second step fails, opening the door again replays the same gift, so it is never
+  given twice. Gift beans can be spent but do not count towards Gold.
+- **Double beans.** On the event's double-beans days (Dec 24 and 25) every order paid that day earns
+  twice the beans at pickup. service-order asks service-promo at **payment** and stores the boost on the
+  order, so an order paid on Dec 24 and picked up on Dec 26 still gets double, and the cart shows the
+  doubled number before checkout.
+
+Everything is in `atlas.promo.events.*` (service-promo `application.yml`); `nacos/service-promo.yaml`
+overrides the dates live. To demo it in any month, move `start` back so today falls inside and add
+today to `double-beans`. With service-promo stopped, the app is simply out of season: regular menu,
+normal beans, no theme.
+
 ## API
 
 Everything goes through the gateway at `http://localhost:9000/api`. Only login is public; every other
@@ -341,13 +382,16 @@ call needs `Authorization: Bearer <token>`. The gateway turns the token into `X-
 | GET | `/rewards/me` | customer | Membership, beans, level, progress to Gold, catalogue, last 20 bean changes |
 | POST | `/rewards/join` | customer | Join Atlas Rewards (free, welcome beans once) |
 | POST | `/rewards/redeem/{code}?requestId=` | customer | Exchange beans for the reward's coupon; the same `requestId` again returns the first result |
-| GET | `/menu/drinks` | any | Whole menu: categories, option groups with surcharges, items (cached) |
+| GET | `/promo/events/current` | any | The running event (name, theme, day N of M, double beans today) or `null` |
+| GET | `/promo/advent` | any | The advent calendar: 12 doors with their state (OPENED, TODAY, MISSED, LOCKED); gifts only for opened doors |
+| POST | `/promo/advent/open/{day}` | customer, member | Open today's door: the gift is added once; opening it again returns the same door |
+| GET | `/menu/drinks` | any | Whole menu: categories, option groups with surcharges, items (cached; seasonal items only in season) |
 | GET | `/menu/drink/{id}` | any | One item with its options and stock (cached) |
 | GET | `/order/store` | any | Opening hours and whether the store is open now |
 | POST | `/order/place` | customer | `{items: [{drinkId, quantity, options?}], couponId?}` with options like `{"SIZE": "L", "MILK": "OAT"}` → aggregated order |
 | GET | `/order/my` | customer | Own orders, newest first |
 | GET | `/order/{orderNo}` | owner, barista | One order (others get 404), with step times; while it waits at the bar also `progress: {ordersAhead, itemsAhead, waitMinutes}`. Only the owner gets the pickup code |
-| POST | `/order/pay/{orderNo}` | owner | Pay from the wallet; returns the pickup code |
+| POST | `/order/pay/{orderNo}` | owner | Pay from the wallet; returns the pickup code and `beanBoost` (200 on a double-beans day) |
 | POST | `/order/cancel/{orderNo}` | owner | Cancel an unpaid order; stock and coupon come back |
 | POST | `/order/refund/{orderNo}` | owner | Cancel a paid order the barista has not started; payment, coupon and stock come back |
 | GET | `/order/queue` | barista | Paid, preparing and ready orders, without pickup codes |
@@ -363,9 +407,10 @@ call needs `Authorization: Bearer <token>`. The gateway turns the token into `X-
 | POST | `/assistant/tickets/{no}/reply` | barista | Answer a request |
 | GET | `/order/lb/port`, `/user/port`, `/order/port` | any | Load-balancing demo: which instance answered |
 
-Internal endpoints (wallet deduct/restore, coupon validate/use/restore, menu prices, stock and
-`/menu/catalog`, and service-order's `/internal/...` reads for the assistant) are called only by other
-services over Feign. The gateway has no route for them, so from outside they are 404.
+Internal endpoints (wallet deduct/restore, coupon validate/use/restore, `/rewards/earn` and
+`/rewards/grant`, menu prices, stock and `/menu/catalog`, service-order's `/internal/...` reads for the
+assistant, and service-promo's `/promo/internal/seasons` and `/promo/internal/boost`) are called only by
+other services over Feign. The gateway has no route for them, so from outside they are 404.
 
 **Responses** always use one envelope: `{"code": 200, "message": "success", "data": ...}`. Business
 errors come back as HTTP 200 with their own code; the gateway's 401 and Sentinel's URL-level 429 are
@@ -392,6 +437,8 @@ real HTTP statuses.
 | 1014 | The support request is closed |
 | 1015 | Join Atlas Rewards first |
 | 1016 | Not enough beans for this reward |
+| 1017 | No event is running |
+| 1018 | This door cannot be opened today (not yet, missed, or no such door) |
 
 ## Business rules and order lifecycle
 
@@ -413,6 +460,9 @@ real HTTP statuses.
 | BR-14 | Gold from 500 beans earned from orders in the last 12 months; welcome beans do not count |
 | BR-15 | A reward needs enough beans; spending is one conditional update and creates the coupon in the same transaction; a repeated request spends once |
 | BR-16 | A pickup never fails because of rewards; an unconfirmed credit is retried until service-user confirms it |
+| BR-17 | An advent door opens only on its own day (Asia/Shanghai), only for members, and gives its gift once per customer |
+| BR-18 | Seasonal items are on sale only while their event runs; if that cannot be checked, they are not |
+| BR-19 | An order paid on a double-beans day earns beans × the event's boost (200 %, at most 500 %) at pickup, rounded down once; payment never fails because of events |
 
 ```mermaid
 stateDiagram-v2
@@ -442,7 +492,7 @@ The front end notices by polling (every 4 s while an order is at the bar).
 
 ## Testing
 
-**Unit tests, no infrastructure needed** (58 tests):
+**Unit tests, no infrastructure needed** (83 tests):
 
 - `StockConcurrencyTest` fires 20 parallel deductions at the 3 remaining Lattes and checks that exactly
   3 succeed and stock ends at 0. It also covers multi-cup orders, options sharing one stock, an order
@@ -459,6 +509,16 @@ The front end notices by polling (every 4 s while an order is at the bar).
   by 10 parallel calls, Gold after 500 beans in 12 months and not from older orders, redeem creates a
   coupon that follows BR-05, a repeated request id spends once, and 6 parallel redeems with beans for
   2 create exactly 2 coupons.
+- Christmas event: `EventCalendarTest` (6, no Spring: first and last day inclusive, days in the store's
+  time zone, double-beans days, the seasonal menu, moving the dates moves the doors, an invalid event is
+  skipped instead of stopping the service) and `AdventServiceTest` (9: today's door opens once and shows
+  its gift, coupon doors, only today's door, missed and locked doors, nothing stored when service-user
+  refuses, service-user down leaves the door closed to open later, parallel clicks open it once, nothing
+  outside the event) in service-promo;
+  `SeasonalMenuTest` (3) in service-menu (hidden and refused out of season, shown in season, fails closed
+  when service-promo is down); 4 more in service-user (a gift is given once per ref, coupon gifts,
+  members only, double beans) and 2 in service-order (boost stored at payment and used at pickup,
+  payment without service-promo).
 - service-assistant (22 tests): `RecommenderTest` (scores, reasons, usual options, nothing unorderable),
   `RuleAssistantTest` (intents in English and Chinese), `LlmAssistantTest` (a scripted fake model drives
   the tool loop: cards only for real items at the menu's price, the support offer, the round limit, and
@@ -466,7 +526,7 @@ The front end notices by polling (every 4 s while an order is at the bar).
   3-request limit, only own orders, other customers' requests look missing).
 
 ```bash
-mvn -pl service-menu,service-order,service-assistant,service-user -am test
+mvn -pl service-menu,service-order,service-assistant,service-user,service-promo -am test
 ```
 
 **End-to-end, against the running system:** `scripts/demo.mjs` (Node, no dependencies) drives the
@@ -503,6 +563,14 @@ to expect.
   customer gets the drink at once and the beans up to a minute after service-user is back.
 - **Rewards reuse coupons.** A reward is a coupon with the reward's code, so service-order needed no new
   pricing logic. The limit: a "free drink" is a discount up to a cap, not a specific item.
+- **The event calendar is configuration, not an admin page.** Dates, gifts and double-beans days are
+  YAML in service-promo, changeable live in Nacos. Enough for a store's yearly calendar; a marketing team
+  would want a back office.
+- **The double-beans boost is decided at payment.** That is when the customer commits; deciding at pickup
+  would make the same order earn differently depending on how busy the bar was.
+- **Seasonal items fail closed.** If service-menu cannot ask service-promo, it hides them rather than
+  selling a Christmas drink in March. The cost: during a service-promo outage in December, the holiday
+  items disappear for a while.
 - **No distributed transaction manager.** An order touches three databases. service-order undoes
   completed steps in reverse order when a later one fails, and every restore is guarded so it runs at most
   once. A crash between a deduction and its compensation can still leave stock or a coupon out of step.
@@ -547,12 +615,13 @@ atlas-cloud/
 ├── pom.xml                  parent: module list and all versions
 ├── docker-compose.yml       MySQL, Redis, Nacos, Sentinel Dashboard
 ├── db/init/                 MySQL schema and seed data for service-user
-├── nacos/                   service-order.yaml, service-assistant.yaml (Nacos Config) and publish.sh
+├── nacos/                   service-order.yaml, service-assistant.yaml, service-promo.yaml (Nacos Config) and publish.sh
 ├── atlas-common/            shared library: Result, ResultCode, BizException, JwtUtil, DTOs
 ├── service-user/            login, users, wallet, coupons, Atlas Rewards (MySQL)
 ├── service-menu/            menu, options, prices, stock, Redis cache (H2)
 ├── service-order/           order flow, Feign clients + fallbacks, Sentinel rules, lifecycle, timeout job (H2)
 ├── service-assistant/       chat assistant (Qwen + rules), recommender, support requests (H2)
+├── service-promo/           seasonal event calendar, advent doors, double-beans days (H2)
 ├── api-gateway/             routes, JWT filter, CORS
 ├── atlas-web/               Vue 3 front end, English and 简体中文
 ├── scripts/demo.mjs         end-to-end demo and test driver

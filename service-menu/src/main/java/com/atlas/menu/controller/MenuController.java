@@ -6,6 +6,7 @@ import com.atlas.common.dto.OrderItemRequest;
 import com.atlas.common.dto.PricedItem;
 import com.atlas.common.result.Result;
 import com.atlas.menu.service.MenuService;
+import com.atlas.menu.service.SeasonGate;
 import com.atlas.menu.vo.CategoryVO;
 import com.atlas.menu.vo.DrinkOptionVO;
 import com.atlas.menu.vo.DrinkVO;
@@ -33,11 +34,15 @@ import java.util.stream.Collectors;
 public class MenuController {
 
     private final MenuService menuService;
+    private final SeasonGate seasonGate;
 
-    /** The whole menu: categories, option groups with their surcharges, and every item (cached). */
+    /**
+     * The whole menu: categories, option groups with their surcharges, and every item on the menu today
+     * (cached; seasonal items appear only while their season runs, see {@link SeasonGate}).
+     */
     @GetMapping("/drinks")
     public Result<MenuVO> menu() {
-        return Result.ok(menuService.getMenu());
+        return Result.ok(seasonGate.visible(menuService.getMenu()));
     }
 
     /**
@@ -46,7 +51,7 @@ public class MenuController {
      */
     @GetMapping("/catalog")
     public Result<List<CatalogItemDTO>> catalog() {
-        MenuVO menu = menuService.getMenu();
+        MenuVO menu = seasonGate.visible(menuService.getMenu());
         Map<String, LocalizedText> categoryNames = menu.getCategories().stream()
                 .collect(Collectors.toMap(CategoryVO::getCode, CategoryVO::getName));
         return Result.ok(menu.getDrinks().stream().map(d -> new CatalogItemDTO(
@@ -59,7 +64,7 @@ public class MenuController {
 
     @GetMapping("/drink/{id}")
     public Result<DrinkVO> getById(@PathVariable Long id) {
-        return Result.ok(menuService.getDrink(id));
+        return Result.ok(seasonGate.visible(menuService.getDrink(id)));
     }
 
     /** Validate items and options and return priced lines (used by service-order, internal). */

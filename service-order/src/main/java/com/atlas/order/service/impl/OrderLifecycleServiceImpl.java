@@ -12,6 +12,7 @@ import com.atlas.order.config.OrderProperties;
 import com.atlas.order.entity.Order;
 import com.atlas.order.mapper.OrderMapper;
 import com.atlas.order.service.OrderLifecycleService;
+import com.atlas.order.service.support.BeanBoost;
 import com.atlas.order.service.support.OrderAssembler;
 import com.atlas.order.service.support.RewardsCreditor;
 import com.atlas.order.vo.OrderVO;
@@ -51,6 +52,7 @@ public class OrderLifecycleServiceImpl implements OrderLifecycleService {
     private final OrderProperties orderProperties;
     private final OrderAssembler assembler;
     private final RewardsCreditor rewardsCreditor;
+    private final BeanBoost beanBoost;
 
     // ---------------------------------------------------------------- customer
 
@@ -66,6 +68,8 @@ public class OrderLifecycleServiceImpl implements OrderLifecycleService {
             throw new BizException(ResultCode.ORDER_STATUS_INVALID, "This order expired and has been cancelled");
         }
 
+        // Asked before charging: a promotion never blocks or fails a payment (fallback: no boost).
+        int boost = beanBoost.forPaymentNow(orderNo);
         BigDecimal amount = order.getPayAmount();
         boolean charged = false;
         if (amount.signum() > 0) {
@@ -74,8 +78,9 @@ public class OrderLifecycleServiceImpl implements OrderLifecycleService {
             charged = true;
         }
         try {
-            String code = markPaid(order);
-            log.info("Order {} PAID: {} charged to user {}, pickup code {}", orderNo, amount, userId, code);
+            String code = markPaid(order, boost);
+            log.info("Order {} PAID: {} charged to user {}, pickup code {}{}", orderNo, amount, userId, code,
+                    boost > 100 ? ", event bean boost " + boost + "%" : "");
             return assembler.toVO(find(orderNo));
         } catch (RuntimeException e) {
             // Lost a race (second pay click, or the timeout cancelled it meanwhile): give the money back.
@@ -247,7 +252,7 @@ public class OrderLifecycleServiceImpl implements OrderLifecycleService {
     }
 
     /** CREATED -> PAID with a fresh pickup code. A duplicate code hits the unique index, so try another. */
-    private String markPaid(Order order) {
+    private String markPaid(Order order, int boost) {
         for (int attempt = 0; attempt < PICKUP_CODE_ATTEMPTS; attempt++) {
             String code = randomPickupCode();
             LocalDateTime now = LocalDateTime.now();
@@ -258,6 +263,7 @@ public class OrderLifecycleServiceImpl implements OrderLifecycleService {
                         .set(Order::getStatus, PAID.name())
                         .set(Order::getPickupCode, code)
                         .set(Order::getPayTime, now)
+                        .set(Order::getBeanBoost, boost)
                         .set(Order::getUpdateTime, now));
                 if (updated == 0) {
                     throw new BizException(ResultCode.ORDER_STATUS_INVALID, "Order is no longer awaiting payment");

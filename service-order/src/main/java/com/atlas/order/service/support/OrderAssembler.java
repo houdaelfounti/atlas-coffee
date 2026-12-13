@@ -98,7 +98,7 @@ public class OrderAssembler {
         return new OrderVO(o.getOrderNo(), o.getUserId(), o.getStatus(),
                 o.getTotalAmount(), o.getDiscountAmount(), o.getPayAmount(),
                 o.getCouponId(), o.getPickupCode(), o.getCreateTime(), o.getPayTime(), payDeadline(o),
-                o.getPrepareTime(), o.getReadyTime(), o.getPickupTime(), o.getRefundTime(), o.getBeansEarned(), progress,
+                o.getPrepareTime(), o.getReadyTime(), o.getPickupTime(), o.getRefundTime(), o.getBeansEarned(), o.getBeanBoost(), progress,
                 itemVOs);
     }
 

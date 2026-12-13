@@ -1,0 +1,103 @@
+server:
+  port: 8111
+
+spring:
+  application:
+    name: service-promo
+  config:
+    # Nacos Config: service-promo.yaml (group DEFAULT_GROUP) overrides single fields of the calendar
+    # below without a restart, e.g. the dates or enabled. Published from nacos/ by nacos/publish.sh.
+    import: optional:nacos:service-promo.yaml
+  datasource:
+    driver-class-name: org.h2.Driver
+    url: jdbc:h2:mem:atlas_promo;MODE=MySQL;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE
+    username: sa
+    password:
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:schema.sql
+      encoding: UTF-8
+  cloud:
+    nacos:
+      discovery:
+        server-addr: localhost:8848
+        # 127.0.0.1 keeps service-to-service calls away from a macOS system proxy (see service-order).
+        ip: ${NACOS_DISCOVERY_IP:127.0.0.1}
+      config:
+        server-addr: localhost:8848
+    loadbalancer:
+      cache:
+        ttl: 5s
+    openfeign:
+      client:
+        config:
+          default:
+            connect-timeout: 2000
+            read-timeout: 5000
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      id-type: auto
+
+atlas:
+  promo:
+    zone: Asia/Shanghai
+    events:
+      # 12 Days of Christmas: festive theme, the Christmas menu (items with season CHRISTMAS),
+      # one advent door a day for Atlas Rewards members, double beans on Christmas Eve and Day.
+      christmas:
+        enabled: true
+        code: CHRISTMAS_2026
+        theme: christmas
+        season: CHRISTMAS
+        name-en: 12 Days of Christmas
+        name-zh: 圣诞十二天
+        tagline-en: A door a day until Christmas, with beans and coupons behind each one.
+        tagline-zh: 圣诞前每天开启一扇礼物门，咖啡豆和优惠券等你来拿。
+        start: "2026-12-14"
+        end: "2026-12-25"
+        double-beans: ["2026-12-24", "2026-12-25"]
+        boost-percent: 200
+        doors:
+          - beans: 10          # 1  Dec 14
+          - coupon: XMAS3      # 2  Dec 15
+          - beans: 15          # 3
+          - coupon: XMAS5      # 4
+          - beans: 20          # 5
+          - coupon: XMAS3      # 6
+          - beans: 25          # 7
+          - coupon: XMAS8      # 8
+          - beans: 30          # 9
+          - coupon: XMAS5      # 10
+          - beans: 40          # 11 Christmas Eve
+          - beans: 50          # 12 Christmas Day
+            coupon: XMAS12
+    coupons:
+      XMAS3:
+        name-en: ¥3 off an order of ¥15+
+        name-zh: 满¥15减¥3
+        discount: 3.00
+        min-spend: 15.00
+        valid-days: 3
+      XMAS5:
+        name-en: ¥5 off an order of ¥25+
+        name-zh: 满¥25减¥5
+        discount: 5.00
+        min-spend: 25.00
+        valid-days: 3
+      XMAS8:
+        name-en: ¥8 off an order of ¥35+
+        name-zh: 满¥35减¥8
+        discount: 8.00
+        min-spend: 35.00
+        valid-days: 3
+      XMAS12:
+        name-en: ¥12 off an order of ¥50+
+        name-zh: 满¥50减¥12
+        discount: 12.00
+        min-spend: 50.00
+        valid-days: 7

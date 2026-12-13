@@ -36,4 +36,12 @@ class RewardsRulesTest {
         assertThat(rules.beansToGold(320)).isEqualTo(180);
         assertThat(rules.beansToGold(800)).isZero();
     }
+
+    @Test
+    void anEventBoostMultipliesWithTheLevel() {
+        assertThat(rules.beansFor(new BigDecimal("33.90"), MemberLevel.GREEN, 200)).isEqualTo(66);
+        assertThat(rules.beansFor(new BigDecimal("33.90"), MemberLevel.GOLD, 200)).isEqualTo(79); // 33 x 1.2 x 2 = 79.2
+        assertThat(rules.beansFor(new BigDecimal("33.90"), MemberLevel.GOLD, 100))
+                .isEqualTo(rules.beansFor(new BigDecimal("33.90"), MemberLevel.GOLD));
+    }
 }

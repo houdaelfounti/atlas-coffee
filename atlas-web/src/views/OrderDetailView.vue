@@ -195,6 +195,9 @@ async function refund() {
         </div>
       </dl>
 
+      <p v-if="isOwner && order.beanBoost > 100 && ['PAID', 'PREPARING', 'READY'].includes(order.status)" class="earn-note earn-double">
+        {{ t('order.doubleBeans') }}
+      </p>
       <p v-if="order.status === 'PICKED_UP' && isOwner && order.beansEarned > 0" class="earn-note">
         <RouterLink to="/rewards">{{ t('order.beansEarned', { beans: order.beansEarned }) }}</RouterLink>
       </p>

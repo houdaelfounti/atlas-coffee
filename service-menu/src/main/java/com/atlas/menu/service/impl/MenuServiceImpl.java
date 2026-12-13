@@ -17,6 +17,7 @@ import com.atlas.menu.mapper.DrinkOptionMapper;
 import com.atlas.menu.mapper.OptionGroupMapper;
 import com.atlas.menu.mapper.OptionValueMapper;
 import com.atlas.menu.service.MenuService;
+import com.atlas.menu.service.SeasonGate;
 import com.atlas.menu.vo.CategoryVO;
 import com.atlas.menu.vo.DrinkOptionVO;
 import com.atlas.menu.vo.DrinkVO;
@@ -62,6 +63,7 @@ public class MenuServiceImpl implements MenuService {
     private final OptionGroupMapper optionGroupMapper;
     private final OptionValueMapper optionValueMapper;
     private final DrinkOptionMapper drinkOptionMapper;
+    private final SeasonGate seasonGate;
 
     // ---------------------------------------------------------------- reads (cached)
 
@@ -131,6 +133,10 @@ public class MenuServiceImpl implements MenuService {
             }
             if (!Boolean.TRUE.equals(drink.getOnSale())) {
                 throw new BizException(ResultCode.DRINK_NOT_AVAILABLE, drink.getNameEn() + " is not on sale");
+            }
+            if (!seasonGate.isOnSale(drink.getSeason())) {
+                throw new BizException(ResultCode.DRINK_NOT_AVAILABLE, drink.getNameEn()
+                        + " is a seasonal item and not on the menu today");
             }
             List<PricedOption> chosen = resolveOptions(drink, offered.getOrDefault(drink.getId(), List.of()),
                     item.getOptions(), catalog);
@@ -278,7 +284,8 @@ public class MenuServiceImpl implements MenuService {
         return new DrinkVO(d.getId(), d.getCategory(),
                 new LocalizedText(d.getNameEn(), d.getNameZh()),
                 new LocalizedText(d.getDescEn(), d.getDescZh()),
-                d.getImage(), splitCodes(d.getTags()), d.getPrice(), d.getStock(), d.getOnSale(), options);
+                d.getImage(), splitCodes(d.getTags()), d.getPrice(), d.getStock(), d.getOnSale(), options,
+                d.getSeason());
     }
 
     private static Set<String> allowed(DrinkOption option) {

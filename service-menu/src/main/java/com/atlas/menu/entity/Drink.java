@@ -40,6 +40,9 @@ public class Drink {
 
     private Boolean onSale;
 
+    /** Null for the regular menu; e.g. CHRISTMAS: on sale only while service-promo runs that season (BR-18). */
+    private String season;
+
     private Integer sortOrder;
 
     private LocalDateTime createTime;

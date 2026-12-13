@@ -15,5 +15,5 @@ public interface RewardsClient {
 
     @PostMapping("/rewards/earn")
     Result<BeansEarnedDTO> earn(@RequestParam("userId") Long userId, @RequestParam("orderNo") String orderNo,
-                                @RequestParam("amount") BigDecimal amount);
+                                @RequestParam("amount") BigDecimal amount, @RequestParam("boost") int boost);
 }

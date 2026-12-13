@@ -39,7 +39,8 @@ public class RewardsCreditor {
         BeansEarnedDTO earned;
         try {
             earned = Remote.call("service-user",
-                    () -> rewardsClient.earn(order.getUserId(), order.getOrderNo(), order.getPayAmount()));
+                    () -> rewardsClient.earn(order.getUserId(), order.getOrderNo(), order.getPayAmount(),
+                            order.getBeanBoost() == null ? BeanBoost.NONE : order.getBeanBoost()));
         } catch (RuntimeException e) {
             log.warn("Order {}: beans not credited yet ({}); the retry job will try again", order.getOrderNo(),
                     e.getMessage());

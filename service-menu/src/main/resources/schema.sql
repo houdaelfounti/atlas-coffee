@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS t_drink (
     price       DECIMAL(10,2) NOT NULL COMMENT 'Base price; chosen options add their price_delta',
     stock       INT           NOT NULL DEFAULT 0 COMMENT 'Items left today, whatever the options',
     on_sale     BOOLEAN       NOT NULL DEFAULT TRUE,
+    season      VARCHAR(20)   COMMENT 'NULL = all year; e.g. CHRISTMAS = on sale only while service-promo runs that season',
     sort_order  INT           NOT NULL DEFAULT 0,
     create_time DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP
 );

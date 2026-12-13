@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { session, clearSession, isBarista } from '../session'
 import { api, refreshUser } from '../api'
 import { money } from '../format'
+import { season } from '../events'
 import LanguageSwitch from './LanguageSwitch.vue'
 
 const router = useRouter()
@@ -29,6 +30,14 @@ const menuOpen = ref(false)
 const accountEl = ref(null)
 const toggleEl = ref(null)
 const initial = computed(() => (session.user?.username || '?').charAt(0).toUpperCase())
+
+// While an event runs, customers get a link to its calendar: star and name on wide screens, only the
+// star from 940 px down (CSS), so the bar stays one row at every width.
+const eventLabel = computed(() => {
+  const theme = season.event?.theme
+  return theme ? t(`event.nav.${theme}`, t('event.nav.default')) : ''
+})
+const showEvent = computed(() => !!season.event && !isBarista())
 
 function closeMenu(returnFocus = false) {
   if (!menuOpen.value) return
@@ -90,6 +99,9 @@ function logout() {
             <span class="label-long">{{ t('nav.orders') }}</span><span class="label-short">{{ t('nav.ordersShort') }}</span>
           </RouterLink>
           <RouterLink to="/rewards">{{ t('nav.rewards') }}</RouterLink>
+          <RouterLink v-if="showEvent" to="/event" class="nav-event" :title="eventLabel" :aria-label="eventLabel">
+            <span class="nav-event-mark" aria-hidden="true">★</span><span class="nav-event-label">{{ eventLabel }}</span>
+          </RouterLink>
         </template>
       </nav>
 

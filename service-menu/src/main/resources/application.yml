@@ -27,6 +27,16 @@ spring:
         # Register as 127.0.0.1: everything runs on one machine, and on macOS the JDK inherits the
         # system proxy (e.g. Clash), which would otherwise intercept calls to the Wi-Fi IP.
         ip: ${NACOS_DISCOVERY_IP:127.0.0.1}
+    loadbalancer:
+      cache:
+        ttl: 5s
+    openfeign:
+      client:
+        config:
+          # The season check sits on the menu read: fail fast and hide seasonal items rather than wait.
+          default:
+            connect-timeout: 1000
+            read-timeout: 2000
 
 mybatis-plus:
   configuration:
@@ -34,3 +44,9 @@ mybatis-plus:
   global-config:
     db-config:
       id-type: auto
+
+atlas:
+  menu:
+    seasons:
+      # service-promo's answer to "which seasons are on sale today" is reused for this long.
+      cache-seconds: 30

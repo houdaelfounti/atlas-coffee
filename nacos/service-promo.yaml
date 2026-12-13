@@ -1,0 +1,16 @@
+# Nacos Config for service-promo (dataId service-promo.yaml, group DEFAULT_GROUP).
+# Overrides single fields of the event calendar in service-promo's application.yml; Publish applies
+# within seconds, no restart. service-promo logs "Events changed from Nacos Config: ...".
+# The theme, the advent doors, the Christmas menu (service-menu asks service-promo, cached 30 s) and
+# double beans (recorded on each order at payment) all follow these dates.
+#
+# Demo outside December: move start back so today falls inside (door N opens on start + N - 1 days),
+# and put today's date in double-beans to show the boost.
+atlas:
+  promo:
+    events:
+      christmas:
+        enabled: true
+        start: "2026-12-14"
+        end: "2026-12-25"
+        double-beans: ["2026-12-24", "2026-12-25"]

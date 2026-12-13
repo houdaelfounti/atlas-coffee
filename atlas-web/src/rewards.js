@@ -22,10 +22,13 @@ export async function loadRewards({ quiet = true } = {}) {
   return rewards.status
 }
 
-/** Same rule as the server (BR-13): whole yuan paid x the level's percentage, rounded down. */
-export function beansFor(amount, percent) {
+/**
+ * Same rule as the server (BR-13, BR-19): whole yuan paid x the level's percentage x the event boost
+ * (200 on a double-beans day), rounded down once.
+ */
+export function beansFor(amount, percent, boost = 100) {
   if (!(amount > 0)) return 0
-  return Math.floor((Math.floor(amount) * percent) / 100)
+  return Math.floor((Math.floor(amount) * percent * boost) / 10000)
 }
 
 /** A fresh id per redeem intent: a double click or a retry sends the same id, so beans are spent once. */

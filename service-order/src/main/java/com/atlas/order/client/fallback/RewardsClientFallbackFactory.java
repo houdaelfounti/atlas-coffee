@@ -15,7 +15,7 @@ public class RewardsClientFallbackFactory implements FallbackFactory<RewardsClie
     public RewardsClient create(Throwable cause) {
         return new RewardsClient() {
             @Override
-            public Result<BeansEarnedDTO> earn(Long userId, String orderNo, BigDecimal amount) {
+            public Result<BeansEarnedDTO> earn(Long userId, String orderNo, BigDecimal amount, int boost) {
                 return Fallbacks.unavailable("service-user", "rewards earn", cause);
             }
         };

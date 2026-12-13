@@ -18,15 +18,17 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
 - Two roles: customer and barista (who also answers support requests).
 - An in-app assistant (Qwen, with a rule-based fallback) for suggestions, order questions and support.
 - Atlas Rewards: a free membership; beans earned at pickup, Green and Gold levels, beans exchanged for coupons.
+- Seasonal events: at Christmas a festive theme, four holiday items, an advent calendar (a gift behind
+  each day's door) and double-beans days, all switched by dates in Nacos.
 - The brief asked for more than CRUD: one request crosses services, checks rules, changes state and
   returns an aggregated object. Here that is `POST /order/place`.
-- By the numbers: 5 services + gateway + Vue front end, 16 business rules, 19 acceptance tests,
-  7 governance capabilities, 58 unit tests, about 8,200 lines of Java (tests included) and 3,800 of Vue,
+- By the numbers: 6 services + gateway + Vue front end, 19 business rules, 19 acceptance tests,
+  7 governance capabilities, 83 unit tests, about 9,900 lines of Java (tests included) and 4,300 of Vue,
   JavaScript and CSS.
 
 ### 3. Architecture and service split
 
-- Diagram: front end → gateway → user / menu / order / assistant; Nacos, Sentinel, Redis, MySQL, H2, Qwen.
+- Diagram: front end → gateway → user / menu / order / assistant / promo; Nacos, Sentinel, Redis, MySQL, H2, Qwen.
 - Split by business capability and data ownership:
   - service-user owns accounts, wallets, coupons and Atlas Rewards (members, beans): beans and the
     coupons they turn into live in one database, so a redemption is one local transaction.
@@ -34,6 +36,8 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
   - service-order orchestrates and owns orders.
   - service-assistant owns support requests and the chat; it reads the others only through
     shared contracts (menu catalog, order history, popular items, hours) over Feign.
+  - service-promo owns the event calendar and the opened advent doors. Others ask it two small
+    questions (which seasons are on, today's bean boost) and work without it.
 - Rules: no code dependencies between services, each owns its tables, only DTOs cross boundaries,
   calls by service name.
 
@@ -70,6 +74,9 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
   wins each time, and money comes back only when the refund won.
 - Rewards: a unique `(kind, ref_no)` ledger key makes every bean change happen once. `RewardsServiceTest`:
   10 parallel credits of one order → credited once; 6 parallel redeems with beans for 2 → exactly 2 coupons.
+- Advent doors: service-user gives each door's gift once per customer (`advent:<event>:<day>:<user>`),
+  then service-promo records the door. A lost answer is repaired by opening the door again, which
+  replays the same gift: 6 parallel clicks → one gift.
 - Retry instead of blocking: pickup never waits for service-user; `RewardsRetryJob` credits missed
   pickups later, safe because the credit is idempotent (eventual consistency, shown live by stopping
   service-user).
@@ -86,8 +93,9 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
 ### 8. Registry, configuration, load balancing
 
 - Nacos registry: services find each other by name.
-- Nacos Config: opening hours, the order rate limit and the prep time per item change live. Demo:
-  closing the store takes effect in about a second, with a log line, no restart.
+- Nacos Config: opening hours, the order rate limit, the prep time per item and the event calendar
+  change live. Demo: closing the store takes effect in about a second, with a log line, no restart;
+  moving the Christmas dates switches the theme, the holiday menu and the doors.
 - LoadBalancer: two service-user instances, calls alternate between 8071 and 8072.
 
 ### 9. Flow control and circuit breaking
@@ -100,6 +108,8 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
 - The assistant: a flow rule on chat messages (the model costs money per call) and a circuit breaker
   on the model call. Fallback = the rule-based assistant, so the chat answers even with the model down.
 - Sentinel Dashboard shows passed and blocked QPS.
+- Graceful degradation without Sentinel: service-promo is optional. If it is down, service-menu hides
+  the holiday items (fails closed), service-order pays without the boost, the front end drops the theme.
 
 ### 10. Caching
 
@@ -113,6 +123,8 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
   with pickup code, barista queue, the same page in Chinese.
 - English and 简体中文 with vue-i18n; menu texts come from the server in both languages.
 - Drink pictures are drawn as SVG from a key in the menu data (no image files); hot and iced cups differ.
+- Seasonal theme from one attribute on `<html>` set from the running event: garland, CSS snowfall (off
+  with reduced motion), banner, advent calendar page with door states.
 - Talks only to the gateway; 401 → back to login, 429 → "store is busy" warning, 503 → clear error.
 - Polling: the customer sees the barista's progress without reloading, and a toast, chime, browser
   notification and blinking tab title when the order is ready.
@@ -122,17 +134,35 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
 - Acceptance tests: AC-1 to AC-18 verified; AC-19 (clean machine + README) by the README walkthrough.
 - Limitations:
   - No distributed transactions.
-  - In-memory H2 for menu and orders, so single instances.
+  - In-memory H2 for menu, orders, support requests and advent doors, so single instances.
   - Sentinel rules edited in the dashboard are not persisted.
   - Polling instead of push; a one-barista wait estimate.
 - Next steps:
   - Seata or MQ with an outbox.
   - MySQL for every service.
   - `sentinel-datasource-nacos` for persistent rules.
-  - Offers and combos (service-promo), coffee community spaces (service-community), seasonal events
-    such as Christmas, switched on in Nacos.
+  - Offers and combos (in service-promo), coffee community spaces (service-community).
 
 ## Questions to expect
+
+**Why is the event calendar its own service?**
+It changes for a different reason and on a different schedule than menu or orders (marketing moves
+dates, adds events). Menu and orders only ask it two small questions, and each has a safe answer
+without it (out of season, no boost), so it can be down or redeployed without touching ordering.
+
+**What happens when service-promo is down?**
+The store is out of season: service-menu hides and refuses the holiday items (it fails closed, so
+nothing seasonal is sold outside its dates), payment goes through with the normal bean rate, and the
+front end shows the regular look. Within 30 s of a restart everything is back. Shown live in the demo.
+
+**Why is the double-beans boost decided at payment and not at pickup?**
+Payment is when the customer commits, and the cart promised double beans. Deciding at pickup would
+make the same order earn differently depending on how fast the barista was. The boost is stored on the
+order, so it is a snapshot, like prices.
+
+**Can a customer open tomorrow's door by changing their phone's clock?**
+No. The server decides which door is today, from its own clock in the store's time zone; the page only
+shows what the server says. A request for another door gets 1018.
 
 **Why credit beans at pickup and not at payment?**
 Only completed orders earn, so a refund or cancellation never has to take beans back (no negative

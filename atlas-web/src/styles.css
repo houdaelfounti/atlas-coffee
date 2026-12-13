@@ -363,6 +363,83 @@ input:focus, select:focus, .btn:focus-visible, .chip:focus-visible { outline: 2p
 .earn-note { margin: 6px 0 0; color: var(--success); font-weight: 600; }
 .earn-note a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 
+/* ---------------------------------------------------------------- Seasonal events (service-promo)
+   The running event's theme is an attribute on <html> (events.js): [data-event="christmas"].
+   Without an event nothing below applies, so the regular look is untouched. */
+:root { --xmas-red: #b3262f; --xmas-green: #1f5c3f; --xmas-gold: #d9a441; }
+[data-event="christmas"] .topbar { box-shadow: inset 0 -3px 0 transparent; }
+[data-event="christmas"] .topbar::after {
+  content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 3px; pointer-events: none;
+  background: repeating-linear-gradient(90deg, var(--xmas-red) 0 18px, #fff 18px 24px, var(--xmas-green) 24px 42px, #fff 42px 48px);
+}
+[data-event="christmas"] .brand-mark { position: relative; }
+[data-event="christmas"] .brand-mark::after { content: '★'; position: absolute; top: -8px; right: -9px; font-size: 0.7rem; color: var(--xmas-gold); }
+
+.snow { position: fixed; inset: 0; pointer-events: none; z-index: 6; overflow: hidden; }
+.flake { position: absolute; top: -12px; border-radius: 50%; background: #fff; box-shadow: 0 0 3px rgba(120, 140, 160, 0.55); opacity: 0.85; animation: snowfall linear infinite; }
+@keyframes snowfall { to { transform: translate3d(var(--drift, 0), calc(100vh + 24px), 0); } }
+
+.nav a.nav-event { gap: 4px; }
+.nav-event-mark { color: var(--xmas-gold); font-size: 1.05rem; line-height: 1; }
+
+.event-banner { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin: 0 0 18px; padding: 16px 18px; border-radius: var(--radius); color: #fff; background: linear-gradient(120deg, var(--brand) 0%, #8b5a3c 100%); box-shadow: var(--shadow); }
+.event-banner.event-christmas { background: linear-gradient(120deg, var(--xmas-green) 0%, #2f7d4f 55%, var(--xmas-red) 140%); }
+.event-banner h2 { margin: 2px 0 0; font-size: 1.2rem; }
+.event-banner-text { min-width: 0; flex: 1 1 260px; }
+.event-kicker { margin: 0; font-size: 0.8rem; font-weight: 600; letter-spacing: 0.02em; opacity: 0.92; }
+.event-kicker span { color: var(--xmas-gold); }
+.event-tagline { margin: 4px 0 0; opacity: 0.92; }
+.event-double { display: inline-block; margin: 8px 0 0; padding: 3px 10px; border-radius: 999px; background: var(--xmas-gold); color: #2b211b; font-weight: 700; font-size: 0.85rem; }
+.event-cta { background: #fff; color: var(--xmas-green); font-weight: 700; border: 0; }
+.event-cta:hover { background: #fdf6e7; }
+.event-banner.compact { padding: 12px 16px; }
+.event-banner.compact h2 { font-size: 1.05rem; }
+
+.event-page { max-width: 900px; margin: 0 auto; }
+.event-hero { padding: 22px 22px 18px; border-radius: var(--radius); color: #fff; background: linear-gradient(120deg, var(--brand) 0%, #8b5a3c 100%); margin-bottom: 18px; }
+.event-hero.event-christmas { background: radial-gradient(circle at 90% 10%, rgba(255, 255, 255, 0.18) 0 60px, transparent 61px), linear-gradient(130deg, var(--xmas-green) 0%, #2a6e47 60%, var(--xmas-red) 150%); }
+.event-hero h1 { margin: 4px 0 6px; font-size: 1.7rem; }
+.event-note, .event-progress { margin: 8px 0 0; opacity: 0.92; font-size: 0.92rem; }
+.join-notice { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.event-heading { margin: 26px 0 10px; font-size: 1.1rem; }
+
+.doors { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.door { position: relative; min-height: 128px; display: grid; align-content: space-between; gap: 6px; padding: 12px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow); }
+.door.skeleton { min-height: 128px; }
+.door-number { font-size: 1.9rem; font-weight: 800; line-height: 1; color: var(--brand); }
+.door-date { font-size: 0.8rem; color: var(--muted); }
+.door-state { font-size: 0.85rem; color: var(--muted); }
+.door-gift { display: grid; gap: 2px; font-size: 0.88rem; }
+.door-gift strong { color: var(--success); }
+.door-coupon { color: var(--ink); }
+.door-locked { background: repeating-linear-gradient(135deg, var(--surface) 0 10px, #faf6f1 10px 20px); }
+.door-locked .door-number { color: var(--line); }
+.door-missed { opacity: 0.6; }
+.door-missed .door-number { color: var(--muted); }
+.door-today { border: 2px solid var(--xmas-red); background: linear-gradient(160deg, #fff 0%, #fdf1ec 100%); }
+.door-today .door-number { color: var(--xmas-red); }
+.door-today::after { content: '★'; position: absolute; top: 8px; right: 10px; color: var(--xmas-gold); font-size: 1.1rem; }
+.door-open { justify-self: start; background: var(--xmas-red); color: #fff; border: 0; }
+.door-open:hover:not(:disabled) { background: #951f27; }
+.door-opened { border-color: var(--success); background: linear-gradient(160deg, #fff 0%, #eef7f1 100%); }
+.door-opened .door-number { color: var(--xmas-green); }
+.door.just-opened { animation: door-open 0.6s ease-out; }
+@keyframes door-open { 0% { transform: perspective(600px) rotateY(-70deg); opacity: 0.4; } 100% { transform: none; opacity: 1; } }
+
+.tag-seasonal { background: #fde8e8; color: var(--xmas-red); }
+.earn-double { color: var(--xmas-green); font-weight: 600; }
+
+@media (prefers-reduced-motion: reduce) {
+  .snow { display: none; }
+  .door.just-opened { animation: none; }
+}
+
+/* Event link: label from 941 px up, only the star below (with the label the bar overflows at 641-712
+   and 861-930 px; the star alone fits down to 320 px). */
+@media (max-width: 940px) {
+  .nav-event-label { display: none; }
+}
+
 @media (max-width: 1000px) {
   .menu-page { grid-template-columns: minmax(0, 1fr) 300px; }
   .category-rail { grid-column: 1 / -1; position: sticky; top: var(--topbar-h); z-index: 5; display: flex; gap: 6px; padding: 8px 0; overflow-x: auto; background: var(--bg); scrollbar-width: none; }
@@ -406,6 +483,11 @@ input:focus, select:focus, .btn:focus-visible, .chip:focus-visible { outline: 2p
 }
 @media (max-width: 640px) {
   .brand-name { display: none; }
+  .doors { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .event-hero h1 { font-size: 1.4rem; }
+}
+@media (max-width: 400px) {
+  .doors { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 480px) {
   .nav { gap: 2px; }

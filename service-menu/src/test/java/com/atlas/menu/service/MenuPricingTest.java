@@ -91,8 +91,9 @@ class MenuPricingTest {
     void menuListsEveryItemWithItsOptionsInBothLanguages() {
         MenuVO menu = menuService.getMenu();
 
-        assertThat(menu.getCategories()).hasSize(6);
-        assertThat(menu.getDrinks()).hasSize(25);
+        // The service's full menu (what is cached); the season filter is applied after it, see SeasonalMenuTest.
+        assertThat(menu.getCategories()).hasSize(7);
+        assertThat(menu.getDrinks()).hasSize(29);
         assertThat(menu.getOptionGroups()).hasSize(5);
         DrinkVO latte = menu.getDrinks().stream().filter(d -> d.getId() == LATTE).findFirst().orElseThrow();
         assertThat(latte.getName().getEn()).isEqualTo("Latte");

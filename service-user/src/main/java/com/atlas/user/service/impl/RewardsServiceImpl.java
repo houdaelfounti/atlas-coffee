@@ -2,6 +2,8 @@ package com.atlas.user.service.impl;
 
 import com.atlas.common.dto.BeansEarnedDTO;
 import com.atlas.common.dto.CouponDTO;
+import com.atlas.common.dto.GrantDTO;
+import com.atlas.common.dto.GrantRequest;
 import com.atlas.common.dto.LocalizedText;
 import com.atlas.common.exception.BizException;
 import com.atlas.common.result.ResultCode;
@@ -51,6 +53,9 @@ import static com.atlas.user.entity.BeanEntry.*;
 public class RewardsServiceImpl implements RewardsService {
 
     private static final Pattern REQUEST_ID = Pattern.compile("[A-Za-z0-9-]{1,40}");
+    private static final Pattern GIFT_REF = Pattern.compile("[A-Za-z0-9:_-]{1,80}");
+    /** Event boosts service-user accepts: 100 (none) to 500 (five times the beans). */
+    private static final int MAX_BOOST = 500;
     private static final String CUSTOMER = "CUSTOMER";
     private static final String FROZEN = "FROZEN";
 
@@ -172,9 +177,12 @@ public class RewardsServiceImpl implements RewardsService {
     // ---------------------------------------------------------------- internal (service-order)
 
     @Override
-    public BeansEarnedDTO earn(Long userId, String orderNo, BigDecimal paidAmount) {
+    public BeansEarnedDTO earn(Long userId, String orderNo, BigDecimal paidAmount, int boostPercent) {
         if (paidAmount == null || paidAmount.signum() < 0) {
             throw new BizException(ResultCode.BAD_REQUEST, "amount must not be negative");
+        }
+        if (boostPercent < 100 || boostPercent > MAX_BOOST) {
+            throw new BizException(ResultCode.BAD_REQUEST, "boost must be between 100 and " + MAX_BOOST);
         }
         if (memberMapper.selectById(userId) == null) {
             return BeansEarnedDTO.notMember();
@@ -185,7 +193,7 @@ public class RewardsServiceImpl implements RewardsService {
         }
         // The level before this order decides its rate.
         MemberLevel level = currentLevel(userId);
-        int beans = rules.beansFor(paidAmount, level);
+        int beans = rules.beansFor(paidAmount, level, boostPercent);
         if (beans == 0) {
             return new BeansEarnedDTO(true, 0, level.name());
         }
@@ -203,9 +211,65 @@ public class RewardsServiceImpl implements RewardsService {
             }
             return new BeansEarnedDTO(true, again.getBeans(), level.name());
         }
-        log.info("Order {}: +{} beans for user {} ({} earns {}% of {} paid)", orderNo, beans, userId, level,
-                rules.earnPercent(level), paidAmount);
+        log.info("Order {}: +{} beans for user {} ({} earns {}% of {} paid{})", orderNo, beans, userId, level,
+                rules.earnPercent(level), paidAmount, boostPercent == 100 ? "" : ", event boost " + boostPercent + "%");
         return new BeansEarnedDTO(true, beans, level.name());
+    }
+
+    @Override
+    public GrantDTO grant(GrantRequest request) {
+        Long userId = request.getUserId();
+        String ref = request.getRef();
+        if (userId == null || ref == null || !GIFT_REF.matcher(ref).matches()) {
+            throw new BizException(ResultCode.BAD_REQUEST, "userId and a ref of 1 to 80 letters, digits, ':', '_' or '-' are required");
+        }
+        boolean withCoupon = StringUtils.hasText(request.getCouponCode());
+        if (request.getBeans() < 0 || (request.getBeans() == 0 && !withCoupon)
+                || (withCoupon && (request.getCouponDiscount() == null || request.getCouponDiscount().signum() <= 0
+                || request.getCouponValidDays() <= 0))) {
+            throw new BizException(ResultCode.BAD_REQUEST, "A gift needs positive beans or a valid coupon");
+        }
+        requireActiveCustomer(userId);
+        if (memberMapper.selectById(userId) == null) {
+            throw new BizException(ResultCode.NOT_A_MEMBER);
+        }
+        BeanEntry done = find(BONUS, ref);
+        if (done != null) {
+            return replayGrant(done);
+        }
+        try {
+            CouponDTO coupon = tx.execute(status -> {
+                LocalDateTime now = LocalDateTime.now();
+                // As with a redeem, the ledger row claims the ref first, so a repeat stops at the unique key.
+                BeanEntry entry = entry(userId, BONUS, request.getBeans(), ref,
+                        StringUtils.hasText(request.getNote()) ? request.getNote() : ref, now);
+                ledger.insert(entry);
+                if (request.getBeans() > 0) {
+                    memberMapper.addBeans(userId, request.getBeans(), now);
+                }
+                if (!withCoupon) {
+                    return null;
+                }
+                LocalDateTime expires = LocalDate.now().plusDays(request.getCouponValidDays()).atTime(LocalTime.MAX)
+                        .withNano(0);
+                BigDecimal minSpend = request.getCouponMinSpend() == null ? BigDecimal.ZERO : request.getCouponMinSpend();
+                CouponDTO issued = couponService.issue(userId, request.getCouponCode(), request.getCouponDiscount(),
+                        minSpend, expires);
+                entry.setCouponId(issued.getId());
+                ledger.updateById(entry);
+                return issued;
+            });
+            int balance = memberMapper.selectById(userId).getBeans();
+            log.info("Gift {} for user {}: +{} beans{} ({} beans now)", ref, userId, request.getBeans(),
+                    coupon == null ? "" : ", coupon " + coupon.getCode() + " (id " + coupon.getId() + ")", balance);
+            return new GrantDTO(request.getBeans(), coupon, balance, false);
+        } catch (DuplicateKeyException e) {
+            BeanEntry again = find(BONUS, ref);
+            if (again == null) {
+                throw e;
+            }
+            return replayGrant(again);
+        }
     }
 
     // ---------------------------------------------------------------- helpers
@@ -245,6 +309,16 @@ public class RewardsServiceImpl implements RewardsService {
         log.info("User {}: repeated redeem request {} answered with coupon {}", entry.getUserId(), entry.getRefNo(),
                 entry.getCouponId());
         return new RedeemVO(coupon, memberMapper.selectById(entry.getUserId()).getBeans());
+    }
+
+    private GrantDTO replayGrant(BeanEntry entry) {
+        CouponDTO coupon = entry.getCouponId() == null ? null : couponService.listByUserId(entry.getUserId()).stream()
+                .filter(c -> c.getId().equals(entry.getCouponId()))
+                .findFirst()
+                .orElse(null);
+        log.info("User {}: gift {} was already given, answered with the first result", entry.getUserId(),
+                entry.getRefNo());
+        return new GrantDTO(entry.getBeans(), coupon, memberMapper.selectById(entry.getUserId()).getBeans(), true);
     }
 
     private static BeanEntry entry(Long userId, String kind, int beans, String refNo, String note,

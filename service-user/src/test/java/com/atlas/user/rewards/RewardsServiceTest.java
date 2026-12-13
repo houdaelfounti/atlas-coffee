@@ -2,6 +2,8 @@ package com.atlas.user.rewards;
 
 import com.atlas.common.dto.BeansEarnedDTO;
 import com.atlas.common.dto.CouponDTO;
+import com.atlas.common.dto.GrantDTO;
+import com.atlas.common.dto.GrantRequest;
 import com.atlas.common.exception.BizException;
 import com.atlas.common.result.ResultCode;
 import com.atlas.user.entity.BeanEntry;
@@ -216,6 +218,62 @@ class RewardsServiceTest {
                 .extracting(e -> ((BizException) e).getCode()).isEqualTo(ResultCode.NOT_A_MEMBER.getCode());
         assertThatThrownBy(() -> rewards.redeem(member(), "NOPE", null))
                 .extracting(e -> ((BizException) e).getCode()).isEqualTo(ResultCode.NOT_FOUND.getCode());
+    }
+
+    // ---------------------------------------------------------------- event gifts and boost (BR-17, BR-19)
+
+    @Test
+    void aGiftIsGivenOncePerRef() throws Exception {
+        long user = member();
+        GrantRequest gift = new GrantRequest(user, "advent:TEST:3:" + user, "ADVENT:3", 15, null, null, null, 0);
+
+        List<GrantDTO> results = inParallel(6, () -> rewards.grant(gift));
+
+        assertThat(beans(user)).isEqualTo(65);
+        assertThat(results).extracting(GrantDTO::getBalance).containsOnly(65);
+        assertThat(results).filteredOn(r -> !r.isRepeated()).hasSize(1);
+        // Bonus beans can be spent but do not count towards Gold.
+        assertThat(rewards.status(user).qualifyingBeans()).isZero();
+        assertThat(rewards.status(user).history().get(0).ref()).isEqualTo("ADVENT:3");
+    }
+
+    @Test
+    void aCouponGiftCreatesOneCoupon() {
+        long user = member();
+        GrantRequest gift = new GrantRequest(user, "advent:TEST:2:" + user, "ADVENT:2", 0, "XMAS5",
+                new BigDecimal("5.00"), new BigDecimal("25.00"), 3);
+
+        GrantDTO first = rewards.grant(gift);
+        GrantDTO again = rewards.grant(gift);
+
+        assertThat(first.getCoupon().getCode()).isEqualTo("XMAS5");
+        assertThat(first.getCoupon().getMinSpend()).isEqualByComparingTo("25.00");
+        assertThat(again.isRepeated()).isTrue();
+        assertThat(again.getCoupon().getId()).isEqualTo(first.getCoupon().getId());
+        assertThat(coupons.listByUserId(user)).hasSize(1);
+        assertThat(beans(user)).isEqualTo(50);
+    }
+
+    @Test
+    void giftsAreForMembers() {
+        long user = customer("ACTIVE");
+        GrantRequest gift = new GrantRequest(user, "advent:TEST:1:" + user, "ADVENT:1", 10, null, null, null, 0);
+
+        assertThatThrownBy(() -> rewards.grant(gift)).isInstanceOf(BizException.class)
+                .extracting(e -> ((BizException) e).getCode()).isEqualTo(ResultCode.NOT_A_MEMBER.getCode());
+    }
+
+    @Test
+    void aDoubleBeansDayDoublesTheOrdersBeans() {
+        long user = member();
+
+        BeansEarnedDTO doubled = rewards.earn(user, order(), new BigDecimal("33.90"), 200);
+
+        assertThat(doubled.getBeans()).isEqualTo(66);
+        assertThat(beans(user)).isEqualTo(116);
+        assertThatThrownBy(() -> rewards.earn(user, order(), new BigDecimal("10.00"), 1000))
+                .isInstanceOf(BizException.class)
+                .extracting(e -> ((BizException) e).getCode()).isEqualTo(ResultCode.BAD_REQUEST.getCode());
     }
 
     // ---------------------------------------------------------------- helpers

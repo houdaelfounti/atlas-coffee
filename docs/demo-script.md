@@ -11,8 +11,12 @@ Do this about 15 minutes before, then do one dry run and reset again.
 1. **Infrastructure:** `docker compose up -d`, then `docker compose ps`: mysql, redis and nacos are `healthy`, sentinel is up.
 2. **Nacos config:** in the Nacos console, `service-order.yaml` has the hours you want to start with
    (08 to 22 in the daytime; 0 to 24 if you record after 22:00 Shanghai time). If it is missing, run `nacos/publish.sh`.
+   For scene 3d, `service-promo.yaml` must put the recording day inside the Christmas event: if you
+   record before Dec 14, set `start` to a few days before today (door N opens on start + N − 1) and add
+   today's date to `double-beans`, then Publish. service-promo logs `Events changed from Nacos Config`.
 3. **Fresh start of the services**, so the in-memory menu has 3 Lattes and no old orders:
-   service-user (8071), a **second service-user on 8072**, service-menu, service-order, api-gateway.
+   service-user (8071), a **second service-user on 8072**, service-promo, service-menu, service-order, api-gateway.
+   (service-promo keeps opened doors in memory, so restarting it closes them again.)
    Start service-order **without** any `--atlas.store.*` arguments, or the Nacos change in scene 8 does nothing.
 4. **Reset the shared data:**
    ```bash
@@ -44,6 +48,7 @@ Do this about 15 minutes before, then do one dry run and reset again.
 | 3 | 0:45 | Ordering flow in the browser: options, 中文, queue and ready alert, refund | Gateway, cross-service order, compensation |
 | 3b | 3:45 | Assistant and support | 5th service, Feign fan-out, AI fallback |
 | 3c | 4:30 | Atlas Rewards | Cross-service credit at pickup, idempotent ledger |
+| 3d | — | Christmas event (swap with 3c, or show both if time allows) | 6th service, live calendar in Nacos, fail-closed menu |
 | 4 | 5:00 | Gateway security | JWT, hidden internal endpoints |
 | 5 | 5:20 | Load balancing | LoadBalancer + Feign |
 | 6 | 5:40 | Concurrency | Atomic stock |
@@ -54,7 +59,7 @@ Do this about 15 minutes before, then do one dry run and reset again.
 | 11 | 8:40 | Wrap-up | |
 
 With every scene the recording runs about 9 minutes. To stay under 8: skip scene 7, keep scene 5 to
-the one command, and show either the refund (3.10) or scene 3c, not both.
+the one command, show either the refund (3.10) or scene 3c, not both, and pick 3c or 3d.
 
 ### 1. Architecture (20 s)
 
@@ -165,6 +170,28 @@ Optional, in scene 9: stop **both** service-user instances, hand over an order: 
 says `beans not credited yet`; start service-user again: within a minute `Rewards retry job: credited
 1 picked-up order(s)` and the beans appear.
 
+### 3d. Christmas event (40 s)
+
+Window A (alice, already a member from scene 3c). The app is in its Christmas look: garland under the
+header, light snow, a **12 Days of Christmas** banner on the menu, and a Seasonal specials category at
+the top with four holiday items.
+
+1. Banner > **Today's door**: the calendar shows missed doors, today's door and locked ones. **Open**:
+   the door flips and shows its gift (beans, a coupon, or both); the toast confirms it.
+2. **Rewards**: the history has "Advent calendar, door N".
+3. On a double-beans day the banner says so, and the cart says "Double beans today: you will earn …".
+   After paying, the order page says "Double beans". (Pick a day for the recording where this is on: see
+   preparation step 2.)
+4. Optional, the governance part: stop **service-promo**. Within 30 s the menu has no holiday items, the
+   theme is gone, and ordering and paying still work (service-order logs `no event bean boost,
+   service-promo unavailable`; service-menu logs `seasonal items hidden until it answers`). Start it
+   again: the holiday menu is back (`service-promo reachable again`).
+
+> Say: "Seasonal events are a sixth service. It owns the calendar, the menu asks it which seasons are
+> on, and the order service asks it for the bean boost at payment. It is optional: if it is down the
+> store simply runs out of season. The dates live in Nacos, so marketing can move Christmas without a
+> deployment, and each door's gift is given once per customer, even if the customer clicks twice."
+
 ### 4. Gateway security (20 s)
 
 ```bash
@@ -250,8 +277,11 @@ counts the last 10 seconds, and the successful burst orders would keep the error
 5. Change it back and Publish.
 6. Optional: change `atlas.order.prep-seconds-per-item` (90 → 180) and Publish: the log shows
    `Prep time changed from Nacos Config: 90 s -> 180 s per item`, and an open order page doubles its wait estimate.
+7. Optional: in `service-promo.yaml` set `enabled: false` and Publish: service-promo logs `Events
+   changed from Nacos Config`; within 30 s the holiday items leave the menu and, after a reload, the
+   Christmas look is gone. Set it back to `true`.
 
-> Say: "Opening hours, the order rate limit and the prep time live in Nacos and apply without a restart."
+> Say: "Opening hours, the order rate limit, the prep time and the event calendar live in Nacos and apply without a restart."
 
 ### 11. Wrap-up (20 s)
 
@@ -267,7 +297,9 @@ docker exec -i atlas-mysql mysql -uroot -proot atlas_user < db/init/03-atlas-use
 docker exec atlas-redis redis-cli flushall
 ```
 
-Restart service-menu and service-order for a fresh menu and empty order list, and check the hours in Nacos.
+Restart service-menu, service-order and service-promo for a fresh menu, an empty order list and closed
+doors. Check the hours in Nacos, and run `nacos/publish.sh` to put `service-promo.yaml` back to the dates
+in git if you moved them.
 
 ## If something goes wrong
 
@@ -277,4 +309,6 @@ Restart service-menu and service-order for a fresh menu and empty order list, an
 | Menu shows old stock after a restart | `docker exec atlas-redis redis-cli flushall` |
 | `lb` shows one port only | The second service-user is not running, or it started less than 5 s ago |
 | Breaker never says "circuit open" | Successful orders in the last 10 s: wait 10 s and run it again |
+| No Christmas look, no holiday items | Today is outside the event dates: move `start` in `service-promo.yaml` (preparation step 2), or service-promo is not running |
+| "This door cannot be opened today" | Each door opens only on its own day in Shanghai time; check today's door number on the banner |
 | service-order is missing in the Sentinel Dashboard, or shows no metrics | Restart service-order with `SENTINEL_CLIENT_IP=192.168.65.254` (README troubleshooting) |

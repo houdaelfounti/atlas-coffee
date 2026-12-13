@@ -32,13 +32,17 @@ const PALETTE = {
   chocolate: { bg: '#f0e2da', bottom: '#5a3022', top: '#8c5a43', accent: '#5a3022' },
   strawberry: { bg: '#fce9ed', bottom: '#f7c4cf', top: '#e5677f', accent: '#d9506b' },
   lemonade: { bg: '#fbf7dd', bottom: '#f6e58d', top: '#fff9da', accent: '#7bb661', slice: ['#f6e27a', '#e2bd1f'] },
+  gingerbread: { bg: '#f6e6d6', bottom: '#d9b48c', top: '#8a4f2a', accent: '#b3362b' },
+  peppermint: { bg: '#fbe9ea', bottom: '#5a3022', top: '#f4f1ee', accent: '#c0392b', stripes: true },
+  chestnut: { bg: '#f3e8dc', bottom: '#c9a07a', top: '#7a4a2c', accent: '#2f6b46' },
   croissant: { bg: '#faebd3' },
   muffin: { bg: '#f1e3da' },
   sandwich: { bg: '#f8eedc' },
   cheesecake: { bg: '#fbf1de' },
+  stollen: { bg: '#eef3ec' },
 }
 
-const BAKERY = ['croissant', 'muffin', 'sandwich', 'cheesecake']
+const BAKERY = ['croissant', 'muffin', 'sandwich', 'cheesecake', 'stollen']
 
 // Each picture clips to its own cup outline, so the clipPath id must be unique on the page.
 const clipId = `cup-${useId()}`
@@ -79,6 +83,8 @@ const kind = computed(() => {
       <path d="M35 14 q-3 -4 0 -8 M45 14 q-3 -4 0 -8" stroke="#b9aca3" stroke-width="2" fill="none" stroke-linecap="round" />
       <path d="M26 26 H54 L51 70 H29 Z" fill="#fffdf9" stroke="#2b211b" stroke-opacity=".15" stroke-width="1.5" stroke-linejoin="round" />
       <path d="M26.9 40 H53.1 L52 56 H28 Z" :fill="p.accent" />
+      <!-- Seasonal sleeve: candy stripes (peppermint) -->
+      <path v-if="p.stripes" d="M31 40 L35 40 L30 56 L28 56 Z M39 40 L43 40 L38 56 L34 56 Z M47 40 L51 40 L46 56 L42 56 Z" fill="#fff" opacity=".75" />
       <circle cx="40" cy="48" r="3.2" fill="#fff" opacity=".9" />
       <rect x="23.5" y="21" width="33" height="6" rx="3" fill="#f3eee8" stroke="#2b211b" stroke-opacity=".15" />
       <rect x="29" y="17" width="22" height="5" rx="2.5" fill="#e9e1d8" />
@@ -108,6 +114,20 @@ const kind = computed(() => {
       <path d="M17 66 H63 L61 61 H19 Z" fill="#7bb661" />
       <path d="M18 69 H62 L61 65 H19 Z" fill="#e98c8c" />
       <path d="M17 72 H63 L62 68.5 H18 Z" fill="#f2c14e" />
+    </g>
+
+    <!-- Stollen: a dusted loaf, sliced to show fruit and marzipan -->
+    <g v-else-if="kind === 'stollen'">
+      <path d="M14 52 Q16 34 40 32 Q64 34 66 52 Q64 62 40 63 Q16 62 14 52 Z" fill="#d9a35b" />
+      <path d="M17 49 Q20 37 40 35.5 Q60 37 63 49 Q52 44 40 44 Q28 44 17 49 Z" fill="#fbf7f0" />
+      <ellipse cx="57" cy="54" rx="7" ry="7.5" fill="#f3dcae" stroke="#c98d43" stroke-width="1.2" />
+      <circle cx="57" cy="54" r="2.6" fill="#f7e9a0" />
+      <circle cx="53.5" cy="51" r="1.1" fill="#b3362b" />
+      <circle cx="60" cy="58" r="1.1" fill="#2f6b46" />
+      <circle cx="54" cy="58" r="1" fill="#6b3e2a" />
+      <circle cx="28" cy="40" r=".9" fill="#fff" />
+      <circle cx="36" cy="38.5" r=".9" fill="#fff" />
+      <circle cx="47" cy="39" r=".9" fill="#fff" />
     </g>
 
     <g v-else-if="kind === 'cheesecake'">

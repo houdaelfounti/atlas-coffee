@@ -6,6 +6,7 @@ import { errorMessage, loc, localeTag } from '../i18n'
 import { money, shortNo, toDate } from '../format'
 import { toast, toastError } from '../toast'
 import { loadRewards, newRequestId, rewards } from '../rewards'
+import EventBanner from '../components/EventBanner.vue'
 
 const { t } = useI18n()
 
@@ -79,6 +80,12 @@ function day(value) {
   return d ? d.toLocaleDateString(localeTag(), { year: 'numeric', month: 'short', day: 'numeric' }) : ''
 }
 
+/** "ADVENT:3" (an advent door gift) -> 3; anything else -> 0. */
+function adventDay(note) {
+  const m = /^ADVENT:(\d+)$/.exec(note || '')
+  return m ? Number(m[1]) : 0
+}
+
 function shortDay(value) {
   const d = toDate(value)
   return d ? d.toLocaleDateString(localeTag(), { month: 'short', day: 'numeric' }) : ''
@@ -110,6 +117,8 @@ function minSpendText(r) {
     </div>
 
     <template v-else-if="s">
+      <EventBanner compact />
+
       <!-- Not a member yet: what the programme gives, and one button. -->
       <div v-if="!s.member" class="card rewards-hero">
         <span class="rewards-mark" aria-hidden="true">☕</span>
@@ -185,10 +194,12 @@ function minSpendText(r) {
             <span class="muted small">{{ shortDay(h.time) }}</span>
             <span class="bean-what">
               <RouterLink v-if="h.kind === 'EARN'" :to="`/orders/${h.ref}`">{{ t('rewards.earnLine', { no: shortNo(h.ref) }) }}</RouterLink>
+              <RouterLink v-else-if="h.kind === 'BONUS' && adventDay(h.ref)" to="/event">{{ t('rewards.adventLine', { day: adventDay(h.ref) }) }}</RouterLink>
               <template v-else-if="h.kind === 'BONUS'">{{ t('rewards.bonusLine') }}</template>
               <template v-else>{{ t('rewards.redeemLine', { name: rewardName(h.ref) }) }}</template>
             </span>
-            <strong :class="h.beans > 0 ? 'plus' : 'minus'">{{ h.beans > 0 ? '+' : '−' }}{{ Math.abs(h.beans) }}</strong>
+            <strong v-if="h.beans === 0" class="plus">{{ t('rewards.giftCoupon') }}</strong>
+            <strong v-else :class="h.beans > 0 ? 'plus' : 'minus'">{{ h.beans > 0 ? '+' : '−' }}{{ Math.abs(h.beans) }}</strong>
           </li>
         </ul>
       </template>

@@ -21,6 +21,11 @@ export const api = {
   cancel: (orderNo) => http.post(`/order/cancel/${orderNo}`),
   refund: (orderNo) => http.post(`/order/refund/${orderNo}`),
 
+  // Seasonal events (service-promo): today's event, the advent calendar, opening today's door.
+  currentEvent: () => http.get('/promo/events/current'),
+  advent: () => http.get('/promo/advent'),
+  openDoor: (day) => http.post(`/promo/advent/open/${day}`),
+
   // Assistant (service-assistant). A chat answer may take a few model round trips: longer timeout.
   assistantInfo: () => http.get('/assistant/info'),
   chat: (message, history, lang) => http.post('/assistant/chat', { message, history, lang }, { timeout: 60000 }),

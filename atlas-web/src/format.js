@@ -72,3 +72,10 @@ export function optionsSummary(options = []) {
 export function itemsSummary(items = []) {
   return items.map((i) => `${loc(i.drinkName)} ×${i.quantity}`).join(', ')
 }
+
+/** A calendar day sent as "2026-12-24" (no time zone), e.g. "Dec 24" or "12月24日". */
+export function calendarDay(isoDate, locale) {
+  if (!isoDate) return ''
+  const [y, m, d] = String(isoDate).split('-').map(Number)
+  return new Date(y, m - 1, d).toLocaleDateString(locale, { month: 'short', day: 'numeric' })
+}

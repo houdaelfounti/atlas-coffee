@@ -7,6 +7,7 @@ const routes = [
   { path: '/orders', component: () => import('./views/OrdersView.vue'), meta: { role: 'CUSTOMER' } },
   { path: '/orders/:orderNo', component: () => import('./views/OrderDetailView.vue'), props: true },
   { path: '/rewards', component: () => import('./views/RewardsView.vue'), meta: { role: 'CUSTOMER' } },
+  { path: '/event', component: () => import('./views/EventView.vue'), meta: { role: 'CUSTOMER' } },
   { path: '/barista', component: () => import('./views/BaristaView.vue'), meta: { role: 'BARISTA' } },
   { path: '/support', component: () => import('./views/SupportView.vue'), meta: { role: 'BARISTA' } },
   { path: '/:pathMatch(.*)*', redirect: () => (session.token ? homeFor(session.user) : '/login') },
