@@ -14,6 +14,8 @@ export default {
     logout: 'Log out',
     wallet: 'Wallet balance',
     barista: 'barista',
+    customer: 'customer',
+    account: 'Account',
     support: 'Support',
   },
   login: {

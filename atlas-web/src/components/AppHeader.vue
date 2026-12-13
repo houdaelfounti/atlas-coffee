@@ -1,6 +1,6 @@
 <script setup>
-import { onMounted, onUnmounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { session, clearSession, isBarista } from '../session'
 import { api, refreshUser } from '../api'
@@ -8,6 +8,7 @@ import { money } from '../format'
 import LanguageSwitch from './LanguageSwitch.vue'
 
 const router = useRouter()
+const route = useRoute()
 const { t } = useI18n()
 
 // Staff: how many support requests wait for an answer (badge on the Support link).
@@ -22,6 +23,29 @@ async function countRequests() {
   }
 }
 
+// On wide screens the account details sit in the bar. On tablets and phones (CSS, <= 860 px) they fold
+// into a menu behind the avatar button, so the bar stays one row of fixed height at every width.
+const menuOpen = ref(false)
+const accountEl = ref(null)
+const toggleEl = ref(null)
+const initial = computed(() => (session.user?.username || '?').charAt(0).toUpperCase())
+
+function closeMenu(returnFocus = false) {
+  if (!menuOpen.value) return
+  menuOpen.value = false
+  if (returnFocus) toggleEl.value?.focus()
+}
+
+function onPointerDown(e) {
+  if (menuOpen.value && accountEl.value && !accountEl.value.contains(e.target)) closeMenu()
+}
+
+function onKeyDown(e) {
+  if (e.key === 'Escape') closeMenu(true)
+}
+
+watch(() => route.fullPath, () => closeMenu())
+
 // The balance in the stored session may be old (another tab paid, or the data was reset).
 onMounted(() => {
   refreshUser().catch(() => {})
@@ -29,10 +53,17 @@ onMounted(() => {
     countRequests()
     timer = setInterval(countRequests, 15000)
   }
+  document.addEventListener('pointerdown', onPointerDown)
+  document.addEventListener('keydown', onKeyDown)
 })
-onUnmounted(() => clearInterval(timer))
+onUnmounted(() => {
+  clearInterval(timer)
+  document.removeEventListener('pointerdown', onPointerDown)
+  document.removeEventListener('keydown', onKeyDown)
+})
 
 function logout() {
+  menuOpen.value = false
   clearSession()
   router.push('/login')
 }
@@ -41,9 +72,9 @@ function logout() {
 <template>
   <header class="topbar">
     <div class="topbar-inner">
-      <RouterLink :to="isBarista() ? '/barista' : '/menu'" class="brand">
+      <RouterLink :to="isBarista() ? '/barista' : '/menu'" class="brand" :aria-label="t('app.name')">
         <span class="brand-mark" aria-hidden="true">☕</span>
-        <span>{{ t('app.name') }}</span>
+        <span class="brand-name">{{ t('app.name') }}</span>
       </RouterLink>
 
       <nav class="nav">
@@ -59,16 +90,38 @@ function logout() {
         </template>
       </nav>
 
-      <div class="account">
-        <LanguageSwitch />
+      <div ref="accountEl" class="account">
         <span v-if="!isBarista() && session.user" class="wallet" :title="t('nav.wallet')">
           {{ money(session.user.walletBalance) }}
         </span>
-        <span class="who">
-          {{ session.user?.username }}
-          <small v-if="isBarista()" class="role">{{ t('nav.barista') }}</small>
-        </span>
-        <button class="btn btn-ghost btn-sm" @click="logout">{{ t('nav.logout') }}</button>
+        <button
+          ref="toggleEl"
+          type="button"
+          class="account-toggle"
+          :aria-label="t('nav.account')"
+          aria-haspopup="true"
+          :aria-expanded="menuOpen"
+          aria-controls="account-menu"
+          @click="menuOpen = !menuOpen"
+        >
+          <span class="avatar" aria-hidden="true">{{ initial }}</span>
+        </button>
+        <div id="account-menu" class="account-menu" :class="{ open: menuOpen }">
+          <span class="who">
+            <span class="who-name">{{ session.user?.username }}</span>
+            <small v-if="isBarista()" class="role">{{ t('nav.barista') }}</small>
+            <small v-else class="role role-customer">{{ t('nav.customer') }}</small>
+          </span>
+          <div v-if="!isBarista() && session.user" class="account-wallet">
+            <span class="account-label">{{ t('nav.wallet') }}</span>
+            <span class="wallet">{{ money(session.user.walletBalance) }}</span>
+          </div>
+          <div class="account-lang">
+            <span class="account-label">{{ t('app.language') }}</span>
+            <LanguageSwitch />
+          </div>
+          <button class="btn btn-ghost btn-sm logout" @click="logout">{{ t('nav.logout') }}</button>
+        </div>
       </div>
     </div>
   </header>

@@ -18,6 +18,8 @@
   --info-soft: #e2edf7;
   --radius: 14px;
   --shadow: 0 1px 2px rgba(43, 33, 27, 0.06), 0 4px 16px rgba(43, 33, 27, 0.05);
+  --topbar-h: 56px; /* one row at every width; sticky elements below it use this */
+  --gutter: 20px;
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif;
   color: var(--ink);
   background: var(--bg);
@@ -39,26 +41,39 @@ button, input, select { font: inherit; color: inherit; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 
 /* ---------- layout ---------- */
-.page { max-width: 1120px; margin: 0 auto; padding: 24px 20px 64px; }
+.page { max-width: 1120px; margin: 0 auto; padding: 24px var(--gutter) 64px; }
 .narrow { max-width: 640px; margin: 0 auto; }
 .stack { display: grid; gap: 12px; }
 .page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
 .empty { padding: 32px; text-align: center; display: grid; gap: 12px; justify-items: center; }
 
-/* ---------- top bar ---------- */
-.topbar { background: var(--surface); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 10; }
-.topbar-inner { max-width: 1120px; margin: 0 auto; padding: 10px 20px; display: flex; align-items: center; gap: 24px; }
-.brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 1.1rem; color: var(--brand); }
+/* ---------- top bar ----------
+   Wide (> 860 px): brand | nav | wallet, language, name, log out.
+   Tablet and phone (<= 860 px): the account details fold into a menu behind the avatar button.
+   Phone (<= 480 px): the brand shows only its mark; (<= 360 px) the wallet moves into the menu too.
+   The bar is one row of --topbar-h at every width. */
+.topbar { background: var(--surface); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 10; height: var(--topbar-h); }
+.topbar-inner { max-width: 1120px; height: 100%; margin: 0 auto; padding: 0 var(--gutter); display: flex; align-items: center; gap: 24px; }
+.brand { display: flex; align-items: center; gap: 8px; flex: none; font-weight: 700; font-size: 1.1rem; color: var(--brand); white-space: nowrap; }
 .brand-mark { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--brand-soft); }
 .brand-mark.big { width: 56px; height: 56px; font-size: 1.8rem; }
-.nav { display: flex; gap: 4px; flex: 1; }
-.nav a { padding: 6px 12px; border-radius: 999px; color: var(--muted); font-weight: 500; }
+.nav { display: flex; gap: 4px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.nav::-webkit-scrollbar { display: none; }
+.nav a { display: inline-flex; align-items: center; flex: none; padding: 6px 12px; border-radius: 999px; color: var(--muted); font-weight: 500; white-space: nowrap; }
+.nav a:hover { color: var(--brand); }
 .nav a.router-link-active { background: var(--brand-soft); color: var(--brand); }
-.account { display: flex; align-items: center; gap: 12px; }
-.wallet { font-weight: 600; color: var(--success); background: var(--success-soft); padding: 4px 10px; border-radius: 999px; font-size: 0.9rem; }
-.who { font-weight: 500; }
+.account { position: relative; display: flex; align-items: center; gap: 12px; flex: none; }
+.account-menu { display: flex; align-items: center; gap: 12px; }
+.account-lang { order: -1; display: flex; align-items: center; }
+.account-label, .account-toggle, .role-customer, .account-wallet { display: none; }
+.wallet { font-weight: 600; color: var(--success); background: var(--success-soft); padding: 4px 10px; border-radius: 999px; font-size: 0.9rem; white-space: nowrap; }
+.who { font-weight: 500; white-space: nowrap; }
 .role { margin-left: 4px; color: var(--accent); font-weight: 600; text-transform: uppercase; font-size: 0.7rem; letter-spacing: 0.04em; }
+.account-toggle { place-items: center; width: 38px; height: 38px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: var(--surface); cursor: pointer; }
+.account-toggle:hover, .account-toggle[aria-expanded='true'] { border-color: var(--brand); }
+.account-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.avatar { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--brand-soft); color: var(--brand); font-weight: 700; font-size: 0.95rem; }
 
 /* ---------- buttons, forms ---------- */
 .btn { border: 1px solid transparent; border-radius: 10px; padding: 10px 16px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; transition: background 0.15s, opacity 0.15s; }
@@ -108,13 +123,13 @@ input:focus, select:focus, .btn:focus-visible, .chip:focus-visible { outline: 2p
 .store-status.open { color: var(--success); background: var(--success-soft); }
 .store-status.closed { color: var(--danger); background: var(--danger-soft); }
 
-.category-rail { position: sticky; top: 76px; display: grid; gap: 2px; padding-top: 52px; }
+.category-rail { position: sticky; top: calc(var(--topbar-h) + 20px); display: grid; gap: 2px; padding-top: 52px; }
 .category-rail button { border: 0; background: none; text-align: left; padding: 10px 12px; border-radius: 10px; color: var(--muted); font-weight: 500; cursor: pointer; border-left: 3px solid transparent; }
 .category-rail button:hover { color: var(--ink); background: var(--brand-soft); }
 .category-rail button.active { color: var(--brand); background: var(--surface); border-left-color: var(--brand); font-weight: 700; box-shadow: var(--shadow); }
 .category-rail button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-.category { margin-bottom: 28px; scroll-margin-top: 80px; }
+.category { margin-bottom: 28px; scroll-margin-top: calc(var(--topbar-h) + 24px); }
 .category h2 { margin-bottom: 12px; font-size: 1.05rem; }
 .product-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 12px; }
 .product { padding: 12px 14px; display: flex; gap: 12px; min-height: 128px; }
@@ -136,7 +151,7 @@ input:focus, select:focus, .btn:focus-visible, .chip:focus-visible { outline: 2p
 .product-add { margin-left: auto; position: relative; }
 .in-cart { position: absolute; top: -8px; right: -8px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 0.7rem; display: grid; place-items: center; }
 
-.cart { padding: 20px; position: sticky; top: 76px; display: grid; gap: 14px; }
+.cart { padding: 20px; position: sticky; top: calc(var(--topbar-h) + 20px); display: grid; gap: 14px; }
 .cart p { margin: 0; }
 .cart-head { display: flex; justify-content: space-between; align-items: baseline; }
 .link-btn { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 0.85rem; padding: 0; text-decoration: underline; }
@@ -316,14 +331,26 @@ input:focus, select:focus, .btn:focus-visible, .chip:focus-visible { outline: 2p
 
 @media (max-width: 1000px) {
   .menu-page { grid-template-columns: minmax(0, 1fr) 300px; }
-  .category-rail { grid-column: 1 / -1; position: sticky; top: 56px; z-index: 5; display: flex; gap: 6px; padding: 8px 0; overflow-x: auto; background: var(--bg); scrollbar-width: none; }
+  .category-rail { grid-column: 1 / -1; position: sticky; top: var(--topbar-h); z-index: 5; display: flex; gap: 6px; padding: 8px 0; overflow-x: auto; background: var(--bg); scrollbar-width: none; }
   .category-rail button { flex: none; border-left: 0; border-radius: 999px; padding: 6px 14px; white-space: nowrap; }
   .category-rail button.active { box-shadow: none; background: var(--brand); color: var(--brand-ink); }
-  .category { scroll-margin-top: 120px; }
+  .category { scroll-margin-top: calc(var(--topbar-h) + 64px); }
 }
 @media (max-width: 860px) {
+  .topbar-inner { gap: 12px; }
+  .account { gap: 8px; }
+  .account-toggle { display: inline-grid; }
+  .account-menu { display: none; position: absolute; top: calc(100% + 10px); right: 0; z-index: 1; min-width: 230px; flex-direction: column; align-items: stretch; gap: 12px; padding: 14px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 12px 32px rgba(43, 33, 27, 0.16); animation: fade 0.12s ease-out; }
+  .account-menu.open { display: flex; }
+  .account-lang { order: 0; justify-content: space-between; gap: 12px; }
+  .account-label { display: inline; color: var(--muted); font-size: 0.9rem; }
+  .who { display: grid; gap: 2px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+  .who-name { font-weight: 700; }
+  .who .role { margin-left: 0; }
+  .role-customer { display: inline; color: var(--muted); }
+  .logout { width: 100%; }
   .menu-page { grid-template-columns: 1fr; }
-  .cart { position: static; scroll-margin-top: 70px; }
+  .cart { position: static; scroll-margin-top: calc(var(--topbar-h) + 14px); }
   .cart-bar { display: flex; position: fixed; left: 12px; right: 12px; bottom: 12px; z-index: 20; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px 10px 18px; border-radius: 999px; background: var(--ink); color: #fff; box-shadow: 0 8px 24px rgba(43, 33, 27, 0.3); }
   .menu-page { padding-bottom: 64px; }
   .toasts { bottom: 140px; }
@@ -338,9 +365,18 @@ input:focus, select:focus, .btn:focus-visible, .chip:focus-visible { outline: 2p
   .chat-panel { inset: 0; width: 100%; height: 100%; border-radius: 0; border: 0; }
   .product { padding: 12px; gap: 10px; }
   .product .drink-art { width: 60px; height: 60px; }
-  .topbar-inner { flex-wrap: wrap; gap: 8px 16px; }
-  .nav { order: 3; flex-basis: 100%; }
-  .who { display: none; }
-  .page { padding: 16px 14px 48px; }
+  :root { --gutter: 14px; }
+  .topbar-inner { gap: 8px; }
+  .page { padding: 16px var(--gutter) 48px; }
   .steps { font-size: 0.7rem; }
+}
+@media (max-width: 480px) {
+  .brand-name { display: none; }
+  .nav { gap: 2px; }
+  .nav a { padding: 6px 10px; }
+  .wallet { padding: 4px 8px; font-size: 0.85rem; }
+}
+@media (max-width: 360px) {
+  .account > .wallet { display: none; }
+  .account-wallet { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 }

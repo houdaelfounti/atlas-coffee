@@ -14,6 +14,8 @@ export default {
     logout: '退出登录',
     wallet: '钱包余额',
     barista: '咖啡师',
+    customer: '顾客',
+    account: '账户',
     support: '客服',
   },
   login: {
