@@ -9,6 +9,12 @@ spring:
     url: jdbc:mysql://localhost:3307/atlas_user?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
     username: root
     password: root
+  # Atlas Rewards tables: created at every start if missing, so an existing MySQL volume needs no manual step.
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:db/rewards-schema.sql
+      encoding: UTF-8
   cloud:
     nacos:
       discovery:
@@ -30,3 +36,40 @@ atlas:
     # The signing key is NOT configured here: it comes from the JWT_SECRET environment
     # variable (see JwtUtil). service-user and api-gateway must share the same value.
     expiration: 86400000
+  # Atlas Rewards (BR-13 to BR-15). Beans: 1 per whole yuan paid on a picked-up order; Gold earns 20% more.
+  rewards:
+    welcome-bonus: 50
+    gold-threshold: 500
+    gold-bonus-percent: 20
+    qualifying-days: 365
+    history-size: 20
+    # Each reward becomes a normal coupon with this code, discount and minimum spend.
+    catalogue:
+      - code: BEANS3
+        name-en: "¥3 off an order of ¥20+"
+        name-zh: "满¥20减¥3"
+        cost: 60
+        discount: 3.00
+        min-spend: 20.00
+        valid-days: 30
+      - code: BEANS8
+        name-en: "¥8 off an order of ¥30+"
+        name-zh: "满¥30减¥8"
+        cost: 150
+        discount: 8.00
+        min-spend: 30.00
+        valid-days: 30
+      - code: FREE30
+        name-en: "A drink or treat on us (up to ¥30)"
+        name-zh: "免费饮品或点心（最高¥30）"
+        cost: 300
+        discount: 30.00
+        min-spend: 0
+        valid-days: 30
+      - code: FREE45
+        name-en: "Any drink on us (up to ¥45)"
+        name-zh: "任意饮品免费（最高¥45）"
+        cost: 450
+        discount: 45.00
+        min-spend: 0
+        valid-days: 30

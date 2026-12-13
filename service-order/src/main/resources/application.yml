@@ -78,6 +78,8 @@ atlas:
     max-cups-per-order: 20
     # Wait estimate shown to the customer: (items ahead + own items) x this many seconds.
     prep-seconds-per-item: 90
+    # Atlas Rewards: how often picked-up orders whose beans were not confirmed are credited again.
+    rewards-retry-interval-ms: 60000
   # Sentinel rules (see SentinelRuleProperties). Can be overridden in Nacos Config without a restart.
   sentinel:
     place-order-qps: 5

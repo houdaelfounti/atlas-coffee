@@ -71,6 +71,22 @@ public class CouponServiceImpl implements CouponService {
                 .set(Coupon::getStatus, "UNUSED")) > 0;
     }
 
+    @Override
+    @Transactional
+    public CouponDTO issue(Long userId, String code, BigDecimal discount, BigDecimal minSpend,
+                           LocalDateTime expireTime) {
+        Coupon coupon = new Coupon();
+        coupon.setUserId(userId);
+        coupon.setCode(code);
+        coupon.setDiscountAmount(discount);
+        coupon.setMinSpend(minSpend);
+        coupon.setExpireTime(expireTime);
+        coupon.setStatus("UNUSED");
+        coupon.setCreateTime(LocalDateTime.now());
+        couponMapper.insert(coupon);
+        return toDTO(coupon);
+    }
+
     private CouponDTO toDTO(Coupon c) {
         CouponDTO dto = new CouponDTO();
         dto.setId(c.getId());

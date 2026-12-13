@@ -19,7 +19,11 @@ Do this about 15 minutes before, then do one dry run and reset again.
    docker exec atlas-redis redis-cli flushall
    docker exec -i atlas-mysql mysql -uroot -proot atlas_user < db/init/03-atlas-user-seed.sql
    ```
-   The seed script resets wallets (alice 200) and coupons (WELCOME10 unused).
+   The seed script resets wallets (alice 200) and coupons (WELCOME10 unused). To show joining Atlas
+   Rewards from scratch, also remove memberships, bean history and coupons created by rewards:
+   ```bash
+   docker exec atlas-mysql mysql -uroot -proot atlas_user -e "DELETE FROM t_bean_ledger; DELETE FROM t_member; DELETE FROM t_coupon WHERE id > 3"
+   ```
 5. **Front end:** `cd atlas-web && npm run dev`.
 6. **Windows to have open:**
    - Browser window A at http://localhost:5173: the customer (alice). Logged out.
@@ -39,14 +43,18 @@ Do this about 15 minutes before, then do one dry run and reset again.
 | 2 | 0:20 | Registry | Nacos discovery |
 | 3 | 0:45 | Ordering flow in the browser: options, 中文, queue and ready alert, refund | Gateway, cross-service order, compensation |
 | 3b | 3:45 | Assistant and support | 5th service, Feign fan-out, AI fallback |
-| 4 | 4:30 | Gateway security | JWT, hidden internal endpoints |
-| 5 | 4:50 | Load balancing | LoadBalancer + Feign |
-| 6 | 5:10 | Concurrency | Atomic stock |
+| 3c | 4:30 | Atlas Rewards | Cross-service credit at pickup, idempotent ledger |
+| 4 | 5:00 | Gateway security | JWT, hidden internal endpoints |
+| 5 | 5:20 | Load balancing | LoadBalancer + Feign |
+| 6 | 5:40 | Concurrency | Atomic stock |
 | 7 | — | Cache (optional, skip if long) | Redis |
-| 8 | 5:40 | Flow control | Sentinel flow rule |
-| 9 | 6:20 | Circuit breaker and fallback | Sentinel degrade rule |
-| 10 | 7:00 | Live configuration | Nacos Config |
-| 11 | 7:40 | Wrap-up | |
+| 8 | 6:10 | Flow control | Sentinel flow rule |
+| 9 | 6:55 | Circuit breaker and fallback | Sentinel degrade rule |
+| 10 | 7:55 | Live configuration | Nacos Config |
+| 11 | 8:40 | Wrap-up | |
+
+With every scene the recording runs about 9 minutes. To stay under 8: skip scene 7, keep scene 5 to
+the one command, and show either the refund (3.10) or scene 3c, not both.
 
 ### 1. Architecture (20 s)
 
@@ -135,6 +143,27 @@ Window B (barista):
 Optional, in scene 9: with Qwen on, stop the network or set a wrong `base-url` in Nacos
 (`service-assistant.yaml`): the chat says it is in basic mode and service-assistant logs
 `circuit breaker OPEN, model call skipped`.
+
+### 3c. Atlas Rewards (30 s)
+
+Window A (alice). Best done before scene 3, so the Latte order earns beans: **Rewards** in the header >
+**Join for free**: 50 welcome beans, Green member, the catalogue shows how many beans each reward needs.
+During scene 3 the cart says "You will earn 82 beans when you pick this up".
+
+After the hand-over in scene 3:
+
+1. The order page says **+82 beans earned with this order**.
+2. **Rewards**: 132 beans, the history lists the welcome gift and the order. **Redeem** "¥3 off an order
+   of ¥20+" > **Yes, redeem**: 72 beans left, and the coupon **BEANS3** is in the menu's coupon list.
+
+> Say: "Beans are credited when the order is picked up: service-order calls service-user after the
+> hand-over. Each order number can be credited once, so a retry never doubles the beans, and if
+> service-user is down the pickup still works and a job credits the beans later. A reward simply
+> becomes a coupon, so checkout reuses the coupon rules."
+
+Optional, in scene 9: stop **both** service-user instances, hand over an order: the service-order log
+says `beans not credited yet`; start service-user again: within a minute `Rewards retry job: credited
+1 picked-up order(s)` and the beans appear.
 
 ### 4. Gateway security (20 s)
 

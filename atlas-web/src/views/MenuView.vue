@@ -10,6 +10,7 @@ import { addLine, cart, cartCount, cartSubtotal, clearCart, quantityOf, removeOn
 import { artTemp, chosenOptions, defaultSelection, hasSurcharges, indexGroups, unitPrice } from '../menuModel'
 import DrinkArt from '../components/DrinkArt.vue'
 import OptionSheet from '../components/OptionSheet.vue'
+import { beansFor, loadRewards, rewards } from '../rewards'
 
 // BR-03, also enforced by the order service: per item (all options together) and per order.
 const MAX_PER_ITEM = 10
@@ -37,6 +38,8 @@ async function load() {
   loadError.value = ''
   try {
     // Three services behind one gateway, in parallel. The store status and coupons are optional.
+    // Rewards only feed the "you will earn" line, so they load on the side.
+    loadRewards()
     const [menuData, storeStatus, myCoupons] = await Promise.all([
       api.drinks(),
       api.store().catch(() => null),
@@ -223,6 +226,12 @@ const discount = computed(() =>
 )
 const estimatedTotal = computed(() => Math.max(cartSubtotal.value - discount.value, 0))
 const storeClosed = computed(() => store.value && !store.value.openNow)
+// Atlas Rewards preview (BR-13): what this order would earn at pickup; the server credits the real amount.
+const earnPreview = computed(() => {
+  const status = rewards.status
+  if (!status) return 0
+  return beansFor(estimatedTotal.value, status.member ? status.earnPercent : 100)
+})
 
 async function placeOrder() {
   placing.value = true
@@ -360,6 +369,10 @@ function showCart() {
         <div class="total"><dt>{{ t('cart.total') }}</dt><dd>{{ money(estimatedTotal) }}</dd></div>
       </dl>
       <p class="muted small">{{ t('cart.note') }}</p>
+      <p v-if="cart.lines.length && earnPreview" class="earn-note small">
+        <template v-if="rewards.status.member">{{ t('cart.earnBeans', { beans: earnPreview }) }}</template>
+        <RouterLink v-else to="/rewards">{{ t('cart.joinToEarn', { beans: earnPreview }) }}</RouterLink>
+      </p>
 
       <button class="btn btn-primary btn-block" :disabled="!cart.lines.length || placing || storeClosed" @click="placeOrder">
         {{ placing ? t('cart.placing') : storeClosed ? t('cart.storeClosed') : t('cart.place', { total: money(estimatedTotal) }) }}

@@ -1,0 +1,23 @@
+package com.atlas.order.client.fallback;
+
+import com.atlas.common.dto.BeansEarnedDTO;
+import com.atlas.common.result.Result;
+import com.atlas.order.client.RewardsClient;
+import org.springframework.cloud.openfeign.FallbackFactory;
+import org.springframework.stereotype.Component;
+
+import java.math.BigDecimal;
+
+@Component
+public class RewardsClientFallbackFactory implements FallbackFactory<RewardsClient> {
+
+    @Override
+    public RewardsClient create(Throwable cause) {
+        return new RewardsClient() {
+            @Override
+            public Result<BeansEarnedDTO> earn(Long userId, String orderNo, BigDecimal amount) {
+                return Fallbacks.unavailable("service-user", "rewards earn", cause);
+            }
+        };
+    }
+}

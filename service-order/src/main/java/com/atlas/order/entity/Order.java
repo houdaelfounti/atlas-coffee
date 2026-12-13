@@ -49,4 +49,7 @@ public class Order {
     private LocalDateTime pickupTime;
 
     private LocalDateTime refundTime;
+
+    /** Beans credited at pickup; null until service-user confirmed it (see RewardsCreditor). */
+    private Integer beansEarned;
 }

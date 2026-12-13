@@ -1,18 +1,22 @@
 package com.atlas.order.service;
 
+import com.atlas.common.dto.BeansEarnedDTO;
 import com.atlas.common.exception.BizException;
 import com.atlas.common.result.Result;
 import com.atlas.common.result.ResultCode;
 import com.atlas.order.client.CouponClient;
 import com.atlas.order.client.MenuClient;
+import com.atlas.order.client.RewardsClient;
 import com.atlas.order.client.UserClient;
 import com.atlas.order.entity.Order;
 import com.atlas.order.entity.OrderItem;
 import com.atlas.order.mapper.OrderItemMapper;
 import com.atlas.order.mapper.OrderMapper;
+import com.atlas.order.service.support.RewardsCreditor;
 import com.atlas.order.vo.OrderProgressVO;
 import com.atlas.order.vo.OrderVO;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -70,6 +74,10 @@ class OrderLifecycleTest {
     private CouponClient couponClient;
     @MockBean
     private MenuClient menuClient;
+    @MockBean
+    private RewardsClient rewardsClient;
+    @Autowired
+    private RewardsCreditor rewardsCreditor;
 
     @BeforeEach
     void remoteCallsSucceed() {
@@ -219,6 +227,62 @@ class OrderLifecycleTest {
     }
 
     // ---------------------------------------------------------------- helpers
+
+    // ---------------------------------------------------------------- Atlas Rewards at pickup
+
+    @Test
+    void pickupCreditsTheBeansOnce() {
+        Order order = readyOrder();
+        when(rewardsClient.earn(order.getUserId(), order.getOrderNo(), PAID_AMOUNT))
+                .thenReturn(Result.ok(new BeansEarnedDTO(true, 30, "GREEN")));
+
+        OrderVO picked = lifecycle.pickup(order.getOrderNo(), order.getPickupCode());
+
+        assertThat(picked.status()).isEqualTo(PICKED_UP.name());
+        assertThat(picked.beansEarned()).isEqualTo(30);
+        // Confirmed, so the retry job leaves it alone.
+        rewardsCreditor.retryPending();
+        verify(rewardsClient, times(1)).earn(anyLong(), eq(order.getOrderNo()), any());
+    }
+
+    @Test
+    void pickupDoesNotWaitForRewardsAndTheRetryJobCreditsLater() {
+        Order order = readyOrder();
+        when(rewardsClient.earn(anyLong(), eq(order.getOrderNo()), any()))
+                .thenReturn(Result.fail(ResultCode.SERVICE_UNAVAILABLE.getCode(), "The user service is unavailable"));
+
+        OrderVO picked = lifecycle.pickup(order.getOrderNo(), order.getPickupCode());
+
+        assertThat(picked.status()).isEqualTo(PICKED_UP.name());
+        assertThat(picked.beansEarned()).isNull();
+
+        // service-user is back: the job credits the order, once.
+        when(rewardsClient.earn(anyLong(), eq(order.getOrderNo()), any()))
+                .thenReturn(Result.ok(new BeansEarnedDTO(true, 30, "GREEN")));
+        rewardsCreditor.retryPending();
+        rewardsCreditor.retryPending();
+        assertThat(orderMapper.selectById(order.getId()).getBeansEarned()).isEqualTo(30);
+        verify(rewardsClient, times(2)).earn(anyLong(), eq(order.getOrderNo()), any());
+    }
+
+    @Test
+    void customersWhoHaveNotJoinedAreNotRetried() {
+        Order order = readyOrder();
+        when(rewardsClient.earn(anyLong(), eq(order.getOrderNo()), any()))
+                .thenReturn(Result.ok(BeansEarnedDTO.notMember()));
+
+        assertThat(lifecycle.pickup(order.getOrderNo(), order.getPickupCode()).beansEarned()).isZero();
+        rewardsCreditor.retryPending();
+        verify(rewardsClient, times(1)).earn(anyLong(), eq(order.getOrderNo()), any());
+    }
+
+    private Order readyOrder() {
+        Order order = paidOrder(LocalDateTime.now(), 1);
+        orderMapper.update(null, new LambdaUpdateWrapper<Order>()
+                .eq(Order::getId, order.getId())
+                .set(Order::getStatus, READY.name()));
+        return orderMapper.selectById(order.getId());
+    }
 
     private OrderProgressVO progress(Order order) {
         return orders.getDetail(order.getOrderNo(), order.getUserId(), "CUSTOMER").progress();

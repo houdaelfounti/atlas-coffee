@@ -51,7 +51,8 @@ button, input, select { font: inherit; color: inherit; }
 /* ---------- top bar ----------
    Wide (> 860 px): brand | nav | wallet, language, name, log out.
    Tablet and phone (<= 860 px): the account details fold into a menu behind the avatar button.
-   Phone (<= 480 px): the brand shows only its mark; (<= 360 px) the wallet moves into the menu too.
+   <= 640 px: the brand shows only its mark. <= 480 px: the wallet moves into the menu too.
+   <= 420 px: "My orders" becomes "Orders". <= 360 px: the mark goes as well (Menu leads home).
    The bar is one row of --topbar-h at every width. */
 .topbar { background: var(--surface); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 10; height: var(--topbar-h); }
 .topbar-inner { max-width: 1120px; height: 100%; margin: 0 auto; padding: 0 var(--gutter); display: flex; align-items: center; gap: 24px; }
@@ -66,7 +67,7 @@ button, input, select { font: inherit; color: inherit; }
 .account { position: relative; display: flex; align-items: center; gap: 12px; flex: none; }
 .account-menu { display: flex; align-items: center; gap: 12px; }
 .account-lang { order: -1; display: flex; align-items: center; }
-.account-label, .account-toggle, .role-customer, .account-wallet { display: none; }
+.account-label, .account-toggle, .role-customer, .account-wallet, .label-short { display: none; }
 .wallet { font-weight: 600; color: var(--success); background: var(--success-soft); padding: 4px 10px; border-radius: 999px; font-size: 0.9rem; white-space: nowrap; }
 .who { font-weight: 500; white-space: nowrap; }
 .role { margin-left: 4px; color: var(--accent); font-weight: 600; text-transform: uppercase; font-size: 0.7rem; letter-spacing: 0.04em; }
@@ -329,6 +330,39 @@ input:focus, select:focus, .btn:focus-visible, .chip:focus-visible { outline: 2p
 .inbox-thread { display: flex; flex-direction: column; gap: 8px; min-height: 240px; }
 .inbox-thread .chat-input { padding: 8px 0 0; border-top: 0; }
 
+/* ---------- Atlas Rewards ---------- */
+.rewards-page h2.rewards-heading { margin: 26px 0 10px; }
+.rewards-hero { padding: 28px 24px; display: grid; gap: 12px; justify-items: center; text-align: center; }
+.rewards-mark { display: inline-grid; place-items: center; width: 64px; height: 64px; border-radius: 50%; background: var(--brand-soft); font-size: 2rem; }
+.perks { list-style: none; margin: 4px 0; padding: 0; display: grid; gap: 6px; text-align: left; }
+.perks li { display: flex; gap: 8px; }
+.member-card { padding: 20px 22px; display: grid; gap: 14px; color: #fff; border: 0; background: linear-gradient(135deg, #2f7d4f, #1f5c39); }
+.member-card.gold { background: linear-gradient(135deg, #b8862b, #8a6118); }
+.member-card-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; opacity: 0.95; }
+.level-badge { padding: 3px 10px; border-radius: 999px; background: rgba(255, 255, 255, 0.2); font-weight: 700; font-size: 0.8rem; letter-spacing: 0.03em; text-transform: uppercase; }
+.bean-balance { display: flex; align-items: baseline; gap: 8px; }
+.bean-balance strong { font-size: 2.6rem; line-height: 1; }
+.level-progress { display: grid; gap: 6px; }
+.level-progress p { margin: 0; opacity: 0.92; }
+.level-progress .bar { height: 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.25); overflow: hidden; }
+.level-progress .bar span { display: block; height: 100%; border-radius: inherit; background: #fff; transition: width 0.4s ease; }
+.reward-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+.reward { padding: 16px; display: grid; gap: 6px; align-content: start; }
+.reward.ready { border-color: var(--success); }
+.reward > .btn { justify-self: start; margin-top: 6px; }
+.reward-cost { justify-self: start; padding: 2px 10px; border-radius: 999px; background: var(--brand-soft); color: var(--brand); font-weight: 700; font-size: 0.85rem; }
+.reward-confirm { display: grid; gap: 8px; margin-top: 6px; padding: 10px; border-radius: 10px; background: var(--bg); }
+.reward-confirm .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.how-list { margin: 0; padding: 16px 16px 16px 34px; display: grid; gap: 8px; }
+.bean-history { list-style: none; margin: 0; padding: 4px 16px; }
+.bean-history li { display: grid; grid-template-columns: 64px 1fr auto; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.bean-history li:last-child { border-bottom: 0; }
+.bean-history a { color: var(--brand); }
+.bean-history .plus { color: var(--success); }
+.bean-history .minus { color: var(--muted); }
+.earn-note { margin: 6px 0 0; color: var(--success); font-weight: 600; }
+.earn-note a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+
 @media (max-width: 1000px) {
   .menu-page { grid-template-columns: minmax(0, 1fr) 300px; }
   .category-rail { grid-column: 1 / -1; position: sticky; top: var(--topbar-h); z-index: 5; display: flex; gap: 6px; padding: 8px 0; overflow-x: auto; background: var(--bg); scrollbar-width: none; }
@@ -370,13 +404,20 @@ input:focus, select:focus, .btn:focus-visible, .chip:focus-visible { outline: 2p
   .page { padding: 16px var(--gutter) 48px; }
   .steps { font-size: 0.7rem; }
 }
-@media (max-width: 480px) {
+@media (max-width: 640px) {
   .brand-name { display: none; }
+}
+@media (max-width: 480px) {
   .nav { gap: 2px; }
   .nav a { padding: 6px 10px; }
-  .wallet { padding: 4px 8px; font-size: 0.85rem; }
-}
-@media (max-width: 360px) {
   .account > .wallet { display: none; }
   .account-wallet { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+}
+@media (max-width: 420px) {
+  .label-long { display: none; }
+  .label-short { display: inline; }
+}
+@media (max-width: 360px) {
+  .brand { display: none; }
+  .nav a { padding: 6px 8px; }
 }

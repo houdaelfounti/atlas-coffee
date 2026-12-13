@@ -31,7 +31,9 @@ public enum ResultCode {
     ORDER_ALREADY_STARTED(1011, "The barista has already started this order, so it can no longer be refunded"),
     ORDER_REFUNDED(1012, "The customer cancelled this order and was refunded"),
     TICKET_LIMIT(1013, "You already have the maximum number of open support requests"),
-    TICKET_CLOSED(1014, "This support request is closed");
+    TICKET_CLOSED(1014, "This support request is closed"),
+    NOT_A_MEMBER(1015, "Join Atlas Rewards first"),
+    INSUFFICIENT_BEANS(1016, "Not enough beans for this reward");
 
     private final int code;
     private final String message;

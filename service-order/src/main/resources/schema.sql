@@ -20,6 +20,9 @@ CREATE TABLE IF NOT EXISTS t_order (
     ready_time      DATETIME,
     pickup_time     DATETIME,
     refund_time     DATETIME,
+    -- Atlas Rewards: beans credited for this order at pickup. NULL = not credited yet (the retry job
+    -- tries again), 0 = nothing to credit (not a member, or nothing paid).
+    beans_earned    INT,
     CONSTRAINT uk_order_no UNIQUE (order_no)
 );
 CREATE INDEX IF NOT EXISTS idx_order_user ON t_order (user_id);

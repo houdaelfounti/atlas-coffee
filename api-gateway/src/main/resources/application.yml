@@ -50,6 +50,13 @@ spring:
             - Method=GET
           filters:
             - StripPrefix=1
+        # Atlas Rewards: status, join and redeem only. /rewards/earn is internal (service-order at pickup).
+        - id: rewards
+          uri: lb://service-user
+          predicates:
+            - Path=/api/rewards/me,/api/rewards/join,/api/rewards/redeem/*
+          filters:
+            - StripPrefix=1
         - id: menu
           uri: lb://service-menu
           predicates:

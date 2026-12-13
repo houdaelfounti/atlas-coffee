@@ -7,6 +7,9 @@ export const api = {
   login: (username, password) => http.post('/user/login', { username, password }),
   me: () => http.get('/user/me'),
   myCoupons: () => http.get('/coupon/my'),
+  rewards: () => http.get('/rewards/me'),
+  joinRewards: () => http.post('/rewards/join'),
+  redeemReward: (code, requestId) => http.post(`/rewards/redeem/${encodeURIComponent(code)}`, null, { params: { requestId } }),
 
   drinks: () => http.get('/menu/drinks'),
 

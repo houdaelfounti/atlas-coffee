@@ -195,6 +195,10 @@ async function refund() {
         </div>
       </dl>
 
+      <p v-if="order.status === 'PICKED_UP' && isOwner && order.beansEarned > 0" class="earn-note">
+        <RouterLink to="/rewards">{{ t('order.beansEarned', { beans: order.beansEarned }) }}</RouterLink>
+      </p>
+
       <div v-if="order.status === 'CREATED' && isOwner" class="pay-box">
         <i18n-t v-if="payLeft" keypath="order.payWithin" tag="p" class="muted" scope="global">
           <template #time><strong class="countdown">{{ payLeft }}</strong></template>

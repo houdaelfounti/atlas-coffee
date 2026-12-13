@@ -86,7 +86,10 @@ function logout() {
         </template>
         <template v-else>
           <RouterLink to="/menu">{{ t('nav.menu') }}</RouterLink>
-          <RouterLink to="/orders">{{ t('nav.orders') }}</RouterLink>
+          <RouterLink to="/orders">
+            <span class="label-long">{{ t('nav.orders') }}</span><span class="label-short">{{ t('nav.ordersShort') }}</span>
+          </RouterLink>
+          <RouterLink to="/rewards">{{ t('nav.rewards') }}</RouterLink>
         </template>
       </nav>
 

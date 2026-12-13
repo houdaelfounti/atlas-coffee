@@ -5,7 +5,8 @@ A mobile coffee-ordering system in the style of Luckin Coffee, built as microser
 sweetness, milk, espresso), order with a coupon, pay from a wallet and get a pickup code, see their place in the queue and get an
 alert when the drink is ready; until the barista starts, they can cancel for a full refund. An in-app
 assistant suggests drinks from their history, answers questions about orders and opening hours, and
-passes problems to staff as support requests. Baristas work through a live queue, answer support
+passes problems to staff as support requests. Members of **Atlas Rewards** earn beans on every order they
+pick up and exchange them for coupons and free drinks. Baristas work through a live queue, answer support
 requests, and hand drinks over against the customer's code. The front end is in English and 简体中文.
 
 Built as the capstone project for the course *Architecture-Based Software Development*. The goal is
@@ -22,6 +23,7 @@ balancing, gateway, flow control, circuit breaking, caching) that can be seen wo
 - [Seed data](#seed-data)
 - [Menu, options and languages](#menu-options-and-languages)
 - [Assistant and support](#assistant-and-support)
+- [Atlas Rewards](#atlas-rewards)
 - [API](#api)
 - [Business rules and order lifecycle](#business-rules-and-order-lifecycle)
 - [Testing](#testing)
@@ -45,7 +47,8 @@ flowchart TB
     assistant -->|"OpenFeign: history, popular, hours"| order
     assistant -->|"OpenFeign: names"| user
     assistant -.->|"HTTPS, optional"| qwen(["Qwen<br/>Alibaba Cloud Model Studio"])
-    user --> mysql[("MySQL 8<br/>users · wallets · coupons")]
+    order -.->|"OpenFeign: beans at pickup, retried"| user
+    user --> mysql[("MySQL 8<br/>users · wallets · coupons · beans")]
     menu --> h2m[("H2<br/>menu · options · stock")]
     menu --> redis[("Redis 7<br/>menu cache")]
     order --> h2o[("H2<br/>orders")]
@@ -59,7 +62,7 @@ error codes, JWT, cross-service DTOs), not a service.
 | Module | Role | Port | Owns |
 |---|---|---|---|
 | `api-gateway` | Single entry point | 9000 | Routing, JWT check, identity headers, CORS |
-| `service-user` | Provider | 8071, 8072 | Login (JWT), users, wallet, coupons |
+| `service-user` | Provider | 8071, 8072 | Login (JWT), users, wallet, coupons, Atlas Rewards (members, beans) |
 | `service-menu` | Provider | 8081 | Menu, options, prices, stock, Redis cache |
 | `service-order` | Orchestrator | 8091 | Order flow, pricing, payment, pickup code, lifecycle, timeout job |
 | `service-assistant` | Consumer | 8101 | Chat assistant (Qwen with a rule-based fallback), suggestions, support requests |
@@ -111,6 +114,7 @@ sequenceDiagram
 | Circuit breaking and fallback | Sentinel degrade rules on the menu-price and user-lookup Feign calls (error ratio > 50 % of at least 3 calls in 10 s, open 10 s); Feign fallback factories. A degrade rule on the language-model call, `assistantLlm` (open 30 s), with the rule-based assistant as fallback | Stop service-menu: 3 × "unavailable", then "(circuit open)" without calling it; recovers after restart. Model unreachable: the chat answers with rules ("basic answers"), then logs `circuit breaker OPEN, model call skipped` |
 | Caching | Spring Cache on Redis for the menu (`menu::drinks`, `menu::<id>`, TTL 10 min), cleared on every stock change; a cache read error counts as a miss, so the menu works without Redis | First read logs `Cache miss: loading drink 1`, the next one does not; `redis-cli ttl menu::1` |
 | Compensation | Reverse-order undo of stock and coupon, guarded by a conditional status update so nothing is restored twice | Cancel the same order 5 times in parallel: stock restored once |
+| Retry with idempotency | Beans are credited at pickup with a best-effort Feign call; if service-user is down the pickup still succeeds and `RewardsRetryJob` credits the order later. service-user credits each order number once (unique key), so retries never double the beans | Stop service-user, hand over an order: log `beans not credited yet`; start it again: `Rewards retry job: credited 1 picked-up order(s)` |
 
 `scripts/demo.mjs` triggers each of these from the command line (see [Testing](#testing)).
 
@@ -298,6 +302,31 @@ order?", opening hours, refund questions, and a **Support** tab for requests tha
 - **Privacy.** With Qwen switched on, the customer's message, their recent orders (items, status, time,
   no pickup codes) and the menu are sent to Alibaba Cloud. Nothing else leaves the system.
 
+## Atlas Rewards
+
+A free membership in the style of Starbucks Rewards. Customers join on the **Rewards** page; points are
+called **beans**. Every rule is deterministic, so the same order always earns the same beans:
+
+- **Earn:** 1 bean per whole ¥1 paid, credited when the order is **picked up**. A coupon lowers what is
+  paid, and the beans with it. Cancelled and refunded orders never reach pickup, so there is nothing to
+  take back. Joining gives 50 welcome beans.
+- **Levels:** Green, and Gold from 500 beans earned from orders in the last 12 months (welcome beans do
+  not count). Gold earns 20 % more: ¥33.90 paid is 33 beans at Green and 39 at Gold.
+- **Spend:** 60 beans for ¥3 off ¥20+, 150 for ¥8 off ¥30+, 300 for a drink or treat up to ¥30, 450 for
+  any drink up to ¥45. A reward becomes an ordinary coupon in the customer's account, so checkout applies
+  the usual coupon rules (BR-05) without any new code in service-order.
+- **Never twice.** Every change writes a ledger row whose `(kind, ref_no)` is unique: an order number is
+  credited once, the welcome bonus is given once, and a redeem request (with the id the page generates
+  per click) spends beans once. Spending is one conditional update (`beans = beans - n WHERE beans >= n`),
+  and beans, ledger and coupon are in service-user's own database, so a redemption is one local
+  transaction.
+- **Pickup never waits for rewards.** service-order calls service-user after the hand-over; if that
+  fails, the order is marked as not yet credited and a job retries every minute for 7 days.
+
+The catalogue and thresholds are in `atlas.rewards.*` (service-user `application.yml`). The tables
+(`t_member`, `t_bean_ledger`) are created by service-user at start-up if missing, so an existing MySQL
+volume needs no migration step.
+
 ## API
 
 Everything goes through the gateway at `http://localhost:9000/api`. Only login is public; every other
@@ -309,6 +338,9 @@ call needs `Authorization: Bearer <token>`. The gateway turns the token into `X-
 | POST | `/user/login` | public | `{username, password}` → `{token, user}` |
 | GET | `/user/me` | any | Current user and wallet balance |
 | GET | `/coupon/my` | any | Current user's coupons |
+| GET | `/rewards/me` | customer | Membership, beans, level, progress to Gold, catalogue, last 20 bean changes |
+| POST | `/rewards/join` | customer | Join Atlas Rewards (free, welcome beans once) |
+| POST | `/rewards/redeem/{code}?requestId=` | customer | Exchange beans for the reward's coupon; the same `requestId` again returns the first result |
 | GET | `/menu/drinks` | any | Whole menu: categories, option groups with surcharges, items (cached) |
 | GET | `/menu/drink/{id}` | any | One item with its options and stock (cached) |
 | GET | `/order/store` | any | Opening hours and whether the store is open now |
@@ -358,6 +390,8 @@ real HTTP statuses.
 | 1012 | The customer cancelled this order and was refunded (barista side) |
 | 1013 | Too many open support requests (3 per customer) |
 | 1014 | The support request is closed |
+| 1015 | Join Atlas Rewards first |
+| 1016 | Not enough beans for this reward |
 
 ## Business rules and order lifecycle
 
@@ -375,6 +409,10 @@ real HTTP statuses.
 | BR-10 | The customer can cancel an unpaid order, or a paid one until the barista starts it (full refund: payment, coupon, stock) |
 | BR-11 | A 4-digit pickup code is issued at payment, unique among active orders, and shown only to the customer; pickup needs the matching code |
 | BR-12 | Money, stock and coupon are never given back twice for one order |
+| BR-13 | Atlas Rewards members earn 1 bean per whole ¥1 paid (Gold: +20 %, rounded down) when an order is picked up; each order is credited once |
+| BR-14 | Gold from 500 beans earned from orders in the last 12 months; welcome beans do not count |
+| BR-15 | A reward needs enough beans; spending is one conditional update and creates the coupon in the same transaction; a repeated request spends once |
+| BR-16 | A pickup never fails because of rewards; an unconfirmed credit is retried until service-user confirms it |
 
 ```mermaid
 stateDiagram-v2
@@ -404,7 +442,7 @@ The front end notices by polling (every 4 s while an order is at the bar).
 
 ## Testing
 
-**Unit tests, no infrastructure needed** (42 tests):
+**Unit tests, no infrastructure needed** (58 tests):
 
 - `StockConcurrencyTest` fires 20 parallel deductions at the 3 remaining Lattes and checks that exactly
   3 succeed and stock ends at 0. It also covers multi-cup orders, options sharing one stock, an order
@@ -414,7 +452,13 @@ The front end notices by polling (every 4 s while an order is at the bar).
 - `OrderLifecycleTest` (service-order, other services mocked) checks that a refund gives back payment,
   coupon and stock exactly once, that it is refused once the barista has started (1011), that a refund
   racing "Start preparing" lets exactly one of them win (20 rounds), that staff never receive pickup
-  codes, and the queue position and wait estimate.
+  codes, and the queue position and wait estimate. Three more check that pickup credits beans once, still
+  succeeds with service-user down, and that the retry job credits the order afterwards.
+- service-user (13 tests): `RewardsRulesTest` (beans per yuan, Gold rate, rounding, level threshold) and
+  `RewardsServiceTest` on H2 with the production schema: welcome bonus once, an order credited once even
+  by 10 parallel calls, Gold after 500 beans in 12 months and not from older orders, redeem creates a
+  coupon that follows BR-05, a repeated request id spends once, and 6 parallel redeems with beans for
+  2 create exactly 2 coupons.
 - service-assistant (22 tests): `RecommenderTest` (scores, reasons, usual options, nothing unorderable),
   `RuleAssistantTest` (intents in English and Chinese), `LlmAssistantTest` (a scripted fake model drives
   the tool loop: cards only for real items at the menu's price, the support offer, the round limit, and
@@ -422,7 +466,7 @@ The front end notices by polling (every 4 s while an order is at the bar).
   3-request limit, only own orders, other customers' requests look missing).
 
 ```bash
-mvn -pl service-menu,service-order,service-assistant -am test
+mvn -pl service-menu,service-order,service-assistant,service-user -am test
 ```
 
 **End-to-end, against the running system:** `scripts/demo.mjs` (Node, no dependencies) drives the
@@ -454,6 +498,11 @@ to expect.
   HTTP client. Any compatible provider works by changing `base-url` and `model`.
 - **The chat keeps no server state.** The front end sends the last turns with each message, so any
   service-assistant instance can answer; the conversation lives in the browser tab.
+- **Beans are credited at pickup, not at payment.** Only completed orders earn, so a refund never has to
+  take beans back. The credit is eventually consistent: if service-user is down at the counter, the
+  customer gets the drink at once and the beans up to a minute after service-user is back.
+- **Rewards reuse coupons.** A reward is a coupon with the reward's code, so service-order needed no new
+  pricing logic. The limit: a "free drink" is a discount up to a cap, not a specific item.
 - **No distributed transaction manager.** An order touches three databases. service-order undoes
   completed steps in reverse order when a later one fails, and every restore is guarded so it runs at most
   once. A crash between a deduction and its compensation can still leave stock or a coupon out of step.
@@ -500,7 +549,7 @@ atlas-cloud/
 ├── db/init/                 MySQL schema and seed data for service-user
 ├── nacos/                   service-order.yaml, service-assistant.yaml (Nacos Config) and publish.sh
 ├── atlas-common/            shared library: Result, ResultCode, BizException, JwtUtil, DTOs
-├── service-user/            login, users, wallet, coupons (MySQL)
+├── service-user/            login, users, wallet, coupons, Atlas Rewards (MySQL)
 ├── service-menu/            menu, options, prices, stock, Redis cache (H2)
 ├── service-order/           order flow, Feign clients + fallbacks, Sentinel rules, lifecycle, timeout job (H2)
 ├── service-assistant/       chat assistant (Qwen + rules), recommender, support requests (H2)

@@ -13,6 +13,7 @@ import com.atlas.order.entity.Order;
 import com.atlas.order.mapper.OrderMapper;
 import com.atlas.order.service.OrderLifecycleService;
 import com.atlas.order.service.support.OrderAssembler;
+import com.atlas.order.service.support.RewardsCreditor;
 import com.atlas.order.vo.OrderVO;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -49,6 +50,7 @@ public class OrderLifecycleServiceImpl implements OrderLifecycleService {
     private final MenuClient menuClient;
     private final OrderProperties orderProperties;
     private final OrderAssembler assembler;
+    private final RewardsCreditor rewardsCreditor;
 
     // ---------------------------------------------------------------- customer
 
@@ -169,6 +171,8 @@ public class OrderLifecycleServiceImpl implements OrderLifecycleService {
             throw new BizException(ResultCode.ORDER_STATUS_INVALID, "Order was already picked up");
         }
         log.info("Order {} READY -> PICKED_UP (code {} verified)", orderNo, code);
+        // Atlas Rewards (BR-13, BR-16): best effort; a failure is retried by RewardsRetryJob.
+        rewardsCreditor.credit(find(orderNo));
         return assembler.toVO(find(orderNo)).withoutPickupCode();
     }
 

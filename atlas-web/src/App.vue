@@ -6,12 +6,14 @@ import ToastHost from './components/ToastHost.vue'
 import { isBarista, session } from './session'
 import { startOrderAlerts, stopOrderAlerts } from './orderAlerts'
 import { resetForUser, startTicketPolling, stopTicketPolling } from './assistant'
+import { resetRewards } from './rewards'
 
 const customer = computed(() => !!(session.token && session.user && !isBarista()))
 
 // Customers hear about a ready order and a staff reply on any page; baristas have their own pages.
 watchEffect(() => {
   resetForUser(customer.value ? session.user.id : null)
+  resetRewards(customer.value ? session.user.id : null)
   if (customer.value) {
     startOrderAlerts()
     startTicketPolling()

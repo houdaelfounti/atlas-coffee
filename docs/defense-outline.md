@@ -17,17 +17,19 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
   barista starts, pick up with a code. English and 简体中文.
 - Two roles: customer and barista (who also answers support requests).
 - An in-app assistant (Qwen, with a rule-based fallback) for suggestions, order questions and support.
+- Atlas Rewards: a free membership; beans earned at pickup, Green and Gold levels, beans exchanged for coupons.
 - The brief asked for more than CRUD: one request crosses services, checks rules, changes state and
   returns an aggregated object. Here that is `POST /order/place`.
-- By the numbers: 5 services + gateway + Vue front end, 12 business rules, 19 acceptance tests,
-  7 governance capabilities, 42 unit tests, about 7,000 lines of Java (tests included) and 3,300 of Vue,
+- By the numbers: 5 services + gateway + Vue front end, 16 business rules, 19 acceptance tests,
+  7 governance capabilities, 58 unit tests, about 8,200 lines of Java (tests included) and 3,800 of Vue,
   JavaScript and CSS.
 
 ### 3. Architecture and service split
 
 - Diagram: front end → gateway → user / menu / order / assistant; Nacos, Sentinel, Redis, MySQL, H2, Qwen.
 - Split by business capability and data ownership:
-  - service-user owns accounts, wallets and coupons.
+  - service-user owns accounts, wallets, coupons and Atlas Rewards (members, beans): beans and the
+    coupons they turn into live in one database, so a redemption is one local transaction.
   - service-menu owns drinks, prices and stock.
   - service-order orchestrates and owns orders.
   - service-assistant owns support requests and the chat; it reads the others only through
@@ -51,6 +53,8 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
 - Every transition is one conditional update (`WHERE status = 'PAID'`): a double click, a second
   barista, the timeout job, or a refund racing "Start preparing" can never apply two transitions.
 - After payment: queue position and wait estimate, a ready alert on any page, step times on the tracker.
+- After pickup (BR-13 to BR-16): beans credited once per order, 1 per ¥1 paid, Gold +20 %; a reward is a
+  coupon, so checkout reuses BR-05 unchanged.
 
 ### 6. Consistency and concurrency
 
@@ -64,6 +68,11 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
   A payment that loses a race with the timeout is refunded.
 - `OrderLifecycleTest`: refund vs. "Start preparing", 20 rounds of 4 simultaneous calls → exactly one
   wins each time, and money comes back only when the refund won.
+- Rewards: a unique `(kind, ref_no)` ledger key makes every bean change happen once. `RewardsServiceTest`:
+  10 parallel credits of one order → credited once; 6 parallel redeems with beans for 2 → exactly 2 coupons.
+- Retry instead of blocking: pickup never waits for service-user; `RewardsRetryJob` credits missed
+  pickups later, safe because the credit is idempotent (eventual consistency, shown live by stopping
+  service-user).
 - Honest limit: no distributed transaction manager (see slide 12).
 
 ### 7. Gateway and security
@@ -120,9 +129,20 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
   - Seata or MQ with an outbox.
   - MySQL for every service.
   - `sentinel-datasource-nacos` for persistent rules.
-  - A recommendation service ("order again", popular drinks).
+  - Offers and combos (service-promo), coffee community spaces (service-community), seasonal events
+    such as Christmas, switched on in Nacos.
 
 ## Questions to expect
+
+**Why credit beans at pickup and not at payment?**
+Only completed orders earn, so a refund or cancellation never has to take beans back (no negative
+balances, no clawback rule). The cost is a short delay, and the credit is eventually consistent: if
+service-user is down at the counter, the retry job credits the order once it is back.
+
+**Why is a reward a coupon instead of a free item?**
+service-order already validates coupons (BR-05), so rewards needed no new pricing code and no new
+cross-service call at checkout. The trade-off: "free drink" means a discount up to a cap, not a
+specific item.
 
 **Why these service boundaries? Why are coupons in service-user?**
 Coupons belong to the customer's account, like the wallet, and are checked together with the user.
