@@ -1,4 +1,4 @@
--- Seed menu: 7 categories, 44 items all year + 4 seasonal, 8 option groups. Ids 1 to 8 keep their old
+-- Seed menu: 8 categories, 48 items all year + 4 seasonal, 8 option groups. Ids 1 to 8 keep their old
 -- meaning for the demos: 1 Latte has only 3 left (concurrency target), 6 Cold Brew is sold out,
 -- 8 Caramel Macchiato is off sale; 22 Butter Croissant has no options.
 -- Option defaults are free, so an item's base price is the price with its default options.
@@ -11,7 +11,8 @@ INSERT INTO t_category (code, name_en, name_zh, sort_order) VALUES
 ('FRUIT',      'Fruity coffee',  '果味咖啡', 3),
 ('TEA',        'Tea & matcha',   '茶与抹茶', 4),
 ('NON_COFFEE', 'Non-coffee',     '非咖啡',   5),
-('BAKERY',     'Bakery',         '烘焙轻食', 6);
+('KIDS',       'Little ones',    '小朋友',   6),
+('BAKERY',     'Bakery',         '烘焙轻食', 7);
 
 INSERT INTO t_option_group (code, name_en, name_zh, sort_order) VALUES
 ('SIZE',    'Size',        '杯型', 1),
@@ -192,7 +193,20 @@ INSERT INTO t_drink (id, category, name_en, name_zh, desc_en, desc_zh, image, ta
      'bagel', NULL, 16.00, 18, TRUE, 7),
 (48, 'BAKERY', 'Portuguese Egg Tart', '葡式蛋挞',
      'Flaky pastry around a caramelised custard', '酥皮包裹焦糖化的蛋奶馅',
-     'egg-tart', 'BEST_SELLER', 9.00, 24, TRUE, 8);
+     'egg-tart', 'BEST_SELLER', 9.00, 24, TRUE, 8),
+-- Little ones: kid-sized, caffeine-free, served warm rather than hot (the Little Ones and Family Table offers)
+(49, 'KIDS', 'Babyccino', '宝宝奇诺',
+     'Warm frothed milk in a small cup, cocoa on top. No coffee', '小杯温热奶泡，撒上可可粉，不含咖啡',
+     'babyccino', 'NEW', 8.00, 40, TRUE, 1),
+(50, 'KIDS', 'Kids'' Hot Chocolate', '儿童热可可',
+     'Milk chocolate, served warm, not hot', '牛奶巧克力，温热不烫口',
+     'kids-chocolate', NULL, 12.00, 30, TRUE, 2),
+(51, 'KIDS', 'Vanilla Milk Steamer', '香草暖奶',
+     'Warm milk with a little vanilla', '温热牛奶，带一点香草',
+     'steamer', NULL, 10.00, 30, TRUE, 3),
+(52, 'KIDS', 'Apple Juice', '苹果汁',
+     'Pressed apple juice in a kid-sized cup', '儿童杯鲜榨苹果汁',
+     'apple-juice', NULL, 9.00, 30, TRUE, 4);
 
 -- Seasonal items: on sale only while service-promo runs their season (here the 12 Days of Christmas).
 -- Outside it they stay in the database but are hidden from the menu and refused at checkout.
@@ -327,4 +341,8 @@ INSERT INTO t_drink_option (drink_id, group_code, value_codes, default_code) VAL
 -- 46 Cookie, 47 Bagel, 48 Egg Tart: can be warmed (45 Tiramisu is served cold)
 (46, 'HEAT', 'NO_HEAT,WARM', 'NO_HEAT'),
 (47, 'HEAT', 'NO_HEAT,WARM', 'WARM'),
-(48, 'HEAT', 'NO_HEAT,WARM', 'WARM');
+(48, 'HEAT', 'NO_HEAT,WARM', 'WARM'),
+-- 49 to 51 kids' drinks (52 Apple Juice has no options)
+(49, 'MILK', 'WHOLE,OAT,ALMOND', 'WHOLE'), (49, 'TOPPING', 'COCOA,CINNAMON,NO_TOPPING', 'COCOA'),
+(50, 'MILK', 'WHOLE,OAT', 'WHOLE'), (50, 'TOPPING', 'NO_TOPPING,CREAM', 'NO_TOPPING'),
+(51, 'MILK', 'WHOLE,OAT,ALMOND', 'WHOLE');

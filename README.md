@@ -1,18 +1,20 @@
 # Atlas Coffee (阿特拉斯咖啡)
 
 A mobile coffee-ordering system in the style of Luckin Coffee, built as microservices on
-**Spring Cloud Alibaba**. Customers browse a 25-item menu, customise their drinks (size, temperature,
-sweetness, milk, espresso), order with a coupon, pay from a wallet and get a pickup code, see their place in the queue and get an
+**Spring Cloud Alibaba**. Customers browse a 48-item menu (with drinks for little ones), customise their
+drinks (size, temperature, sweetness, milk, espresso, syrup, topping), order with a coupon, pay from a wallet and get a pickup code, see their place in the queue and get an
 alert when the drink is ready; until the barista starts, they can cancel for a full refund. An in-app
 assistant suggests drinks from their history, answers questions about orders and opening hours, and
 passes problems to staff as support requests. Members of **Atlas Rewards** earn beans on every order they
 pick up and exchange them for coupons and free drinks. Seasonal events change the whole app: at
 Christmas a festive theme, four holiday items on the menu, an advent calendar with a gift behind each
-day's door, and double-beans days. Baristas work through a live queue, answer support requests, and hand
+day's door, and double-beans days. Combo offers (a study set, a family table, a free Babyccino for
+toddlers, a coupon for bringing a friend) apply by themselves, always in the combination that saves the
+customer most, and the cart says what to add to get the next one. Baristas work through a live queue, answer support requests, and hand
 drinks over against the customer's code. The front end is in English and 简体中文.
 
 Built as the capstone project for the course *Architecture-Based Software Development*. The goal is
-not CRUD: one order crosses three services, passes twelve business rules, changes state in each of them
+not CRUD: one order crosses four services, passes a dozen business rules, changes state in three of them
 and comes back as one aggregated object, under service governance (registry, config center, load
 balancing, gateway, flow control, circuit breaking, caching) that can be seen working.
 
@@ -27,6 +29,7 @@ balancing, gateway, flow control, circuit breaking, caching) that can be seen wo
 - [Assistant and support](#assistant-and-support)
 - [Atlas Rewards](#atlas-rewards)
 - [Seasonal events](#seasonal-events)
+- [Offers and combos](#offers-and-combos)
 - [API](#api)
 - [Business rules and order lifecycle](#business-rules-and-order-lifecycle)
 - [Testing](#testing)
@@ -44,16 +47,16 @@ flowchart TB
     gw -->|lb://service-menu| menu["service-menu<br/>:8081"]
     gw -->|lb://service-order| order["service-order<br/>:8091 · Sentinel"]
     gw -->|lb://service-assistant| assistant["service-assistant<br/>:8101 · Sentinel"]
-    gw -->|lb://service-promo| promo["service-promo<br/>:8111 · event calendar"]
+    gw -->|lb://service-promo| promo["service-promo<br/>:8111 · events · offers"]
     order -->|"OpenFeign + LoadBalancer"| user
     order -->|"OpenFeign + LoadBalancer"| menu
     assistant -->|"OpenFeign: catalog"| menu
     assistant -->|"OpenFeign: history, popular, hours"| order
     assistant -->|"OpenFeign: names"| user
     assistant -.->|"HTTPS, optional"| qwen(["Qwen<br/>Alibaba Cloud Model Studio"])
-    order -.->|"OpenFeign: beans at pickup, retried"| user
+    order -.->|"OpenFeign: beans and gift coupons at pickup, retried"| user
     menu -.->|"OpenFeign: seasons (cached 30 s)"| promo
-    order -.->|"OpenFeign: bean boost at payment"| promo
+    order -.->|"OpenFeign: offers at checkout, bean boost at payment"| promo
     promo -->|"OpenFeign: door gifts"| user
     user --> mysql[("MySQL 8<br/>users · wallets · coupons · beans")]
     menu --> h2m[("H2<br/>menu · options · stock")]
@@ -74,7 +77,7 @@ error codes, JWT, cross-service DTOs), not a service.
 | `service-menu` | Provider | 8081 | Menu, options, prices, stock, Redis cache |
 | `service-order` | Orchestrator | 8091 | Order flow, pricing, payment, pickup code, lifecycle, timeout job |
 | `service-assistant` | Consumer | 8101 | Chat assistant (Qwen with a rule-based fallback), suggestions, support requests |
-| `service-promo` | Provider and consumer | 8111 | Seasonal event calendar, advent doors, double-beans days |
+| `service-promo` | Provider and consumer | 8111 | Seasonal event calendar, advent doors, double-beans days, offers and combos |
 | `atlas-common` | Library | | `Result`, `ResultCode`, `BizException`, `JwtUtil`, DTOs |
 | `atlas-web` | Front end | 5173 | Customer pages and the barista queue |
 
@@ -116,15 +119,15 @@ sequenceDiagram
 | Capability | How | Where to see it |
 |---|---|---|
 | Registry and discovery | Nacos; every service registers under its module name | Nacos console > Service list: 6 services, service-user with 2 instances |
-| Config center, live refresh | Nacos Config `service-order.yaml`: opening hours, the order QPS limit and the prep time per item. `service-assistant.yaml`: model on/off, model name, chat limit. `service-promo.yaml`: event dates and double-beans days | Edit and publish in the console: service-order logs `Store hours changed from Nacos Config`, `Sentinel rules reloaded`, `Prep time changed from Nacos Config`; the customer's wait estimate follows. Switching the model off makes the chat answer with rules at once. Changing the Christmas dates switches the theme, the holiday menu and the doors on or off (`Events changed from Nacos Config`); no restart |
+| Config center, live refresh | Nacos Config `service-order.yaml`: opening hours, the order QPS limit and the prep time per item. `service-assistant.yaml`: model on/off, model name, chat limit. `service-promo.yaml`: event dates, double-beans days and offers (amount, hours, on/off) | Edit and publish in the console: service-order logs `Store hours changed from Nacos Config`, `Sentinel rules reloaded`, `Prep time changed from Nacos Config`; the customer's wait estimate follows. Switching the model off makes the chat answer with rules at once. Changing the Christmas dates switches the theme, the holiday menu and the doors on or off (`Events changed from Nacos Config`); changing an offer's amount or hours applies to the next cart (`Offers changed from Nacos Config`); no restart |
 | Load balancing | Spring Cloud LoadBalancer (round robin) behind OpenFeign and the gateway's `lb://` routes | `GET /api/order/lb/port`: the service-user port alternates 8071 / 8072 |
 | API gateway | Spring Cloud Gateway: public routes only, JWT check, strips client-sent identity headers, CORS | No token: HTTP 401; internal endpoints such as `/api/menu/stock/deduct`: 404 |
 | Flow control | Sentinel flow rules on `placeOrder` (5 QPS) and on chat messages, `assistantChat` (5 QPS: the model costs money per call) | A burst of orders: "The store is busy" (code 429); dashboard shows blocked QPS |
 | Circuit breaking and fallback | Sentinel degrade rules on the menu-price and user-lookup Feign calls (error ratio > 50 % of at least 3 calls in 10 s, open 10 s); Feign fallback factories. A degrade rule on the language-model call, `assistantLlm` (open 30 s), with the rule-based assistant as fallback | Stop service-menu: 3 × "unavailable", then "(circuit open)" without calling it; recovers after restart. Model unreachable: the chat answers with rules ("basic answers"), then logs `circuit breaker OPEN, model call skipped` |
 | Caching | Spring Cache on Redis for the menu (`menu::drinks`, `menu::<id>`, TTL 10 min), cleared on every stock change; a cache read error counts as a miss, so the menu works without Redis | First read logs `Cache miss: loading drink 1`, the next one does not; `redis-cli ttl menu::1` |
 | Compensation | Reverse-order undo of stock and coupon, guarded by a conditional status update so nothing is restored twice | Cancel the same order 5 times in parallel: stock restored once |
-| Graceful degradation | service-promo is optional: service-menu fails closed (holiday items hidden and refused while it cannot ask), service-order pays without the boost (fallback 100 %), the front end drops the theme | Stop service-promo: the regular menu and payment keep working; logs `seasonal items hidden until it answers`, `no event bean boost, service-promo unavailable`; back on its own within 30 s of a restart (`service-promo reachable again`) |
-| Retry with idempotency | Beans are credited at pickup with a best-effort Feign call; if service-user is down the pickup still succeeds and `RewardsRetryJob` credits the order later. service-user credits each order number once (unique key), so retries never double the beans. Advent gifts work the same way: service-user gives each door's gift once per customer (`advent:<event>:<day>:<user>`), so a lost answer is fixed by opening the door again | Stop service-user, hand over an order: log `beans not credited yet`; start it again: `Rewards retry job: credited 1 picked-up order(s)` |
+| Graceful degradation | service-promo is optional: service-menu fails closed (holiday items hidden and refused while it cannot ask), service-order prices orders without offers (full price, and the customer is told) and pays without the boost (fallback 100 %), the front end drops the theme and the offer cards | Stop service-promo: the regular menu, ordering and payment keep working; logs `seasonal items hidden until it answers`, `priced without offers, service-promo unavailable`, `no event bean boost, service-promo unavailable`; back on its own within 30 s of a restart (`service-promo reachable again`) |
+| Retry with idempotency | Beans are credited at pickup with a best-effort Feign call; if service-user is down the pickup still succeeds and `RewardsRetryJob` credits the order later. service-user credits each order number once (unique key), so retries never double the beans. Advent gifts work the same way: service-user gives each door's gift once per customer (`advent:<event>:<day>:<user>`), so a lost answer is fixed by opening the door again. An offer's gift coupon is issued at pickup once per order (`offer:<orderNo>`) and retried by the same job | Stop service-user, hand over an order: log `beans not credited yet`; start it again: `Rewards retry job: credited 1 picked-up order(s)` |
 
 `scripts/demo.mjs` triggers each of these from the command line (see [Testing](#testing)).
 
@@ -246,8 +249,8 @@ All passwords are `123456`.
 | `OLD5` | 2 | ¥5 | ¥20 | Expired |
 | `BIG30` | 3 | ¥30 | ¥200 | Valid, high minimum |
 
-The menu has 44 items in six categories (Signatures, Classic coffee, Fruity coffee, Tea & matcha,
-Non-coffee, Bakery), plus four Christmas items (ids 26 to 29: Gingerbread Latte, Peppermint Mocha,
+The menu has 48 items in seven categories (Signatures, Classic coffee, Fruity coffee, Tea & matcha,
+Non-coffee, Little ones, Bakery), plus four Christmas items (ids 26 to 29: Gingerbread Latte, Peppermint Mocha,
 Chestnut Praline Latte, Christmas Stollen) in a seventh category, Seasonal specials, shown only while the
 Christmas event runs. All of them are in `service-menu/src/main/resources/data.sql`. The ones the demos
 and tests rely on:
@@ -260,6 +263,10 @@ and tests rely on:
 | Cold Brew 冷萃 | 6 | ¥25 | **0** | Sold out |
 | Caramel Macchiato 焦糖玛奇朵 | 8 | ¥29 | 30 | **Off sale** |
 | Butter Croissant 黄油可颂 | 22 | ¥15 | 20 | Bakery: no options |
+| Babyccino 宝宝奇诺 | 49 | ¥8 | 40 | Little ones: warm milk, no coffee; free with Little Ones |
+
+Little ones (ids 49 to 52): Babyccino, Kids' Hot Chocolate, Vanilla Milk Steamer, Apple Juice. They are
+small, caffeine free and offer no espresso, size or sweetness options.
 
 Menu and orders live in in-memory H2 databases: restarting service-menu or service-order resets them.
 
@@ -380,6 +387,41 @@ overrides the dates live. To demo it in any month, move `start` back so today fa
 today to `double-beans`. With service-promo stopped, the app is simply out of season: regular menu,
 normal beans, no theme.
 
+## Offers and combos
+
+service-promo also keeps the **offers**: sets that cost less together, and gifts for an order. Four ship
+with the app, inspired by what coffee chains do for the moments people order in:
+
+| Offer | Needs | Gives | When |
+|---|---|---|---|
+| **Study Session** 自习时光 | a coffee + a pastry | ¥6 off the pair, up to 2 per order | from 12:00 until closing |
+| **Family Table** 家庭分享 | 2 grown-up drinks + 1 kids' drink + 2 pastries | 15 % off the set | all day |
+| **Little Ones** 小小咖啡客 | a grown-up drink + a Babyccino | the Babyccino free, up to 3 per order | all day |
+| **Bring a Friend** 好友同享 | 2 or more grown-up drinks | a coupon for the next visit (¥5 off ¥25+, 7 days), Atlas Rewards members, at pickup | all day |
+
+- **Nobody has to choose.** The customer just fills the cart; service-order asks service-promo
+  (`POST /promo/internal/offers/quote`) with the menu's prices, and service-promo applies the combination
+  of sets that saves the most. Each item counts in at most one set. A Latte, a Babyccino and a croissant
+  get the free Babyccino (¥8), not the Study Session (¥6); the croissant is then left over, and the cart
+  says "Add a coffee to get Study Session".
+- **The cart shows the real price as it changes.** `POST /order/quote` prices the cart like an order
+  (menu prices, options, offers) without reserving anything; the cart shows each applied set, the hints
+  (up to two offers that need one more item) and the gift. The offer cards above the menu add a ready-made
+  set in one click.
+- **Offers come before the coupon.** The coupon's minimum spend counts what is left after the sets
+  (BR-21), so one order cannot use a set to reach a coupon's threshold that it then does not pay.
+- **Gift coupons come at pickup**, like beans: service-order asks service-user to grant the coupon
+  (`/rewards/grant`, ref `offer:<orderNo>`) only once the order is picked up, so a cancelled or refunded
+  order never leaves a coupon behind. Only members get it; if service-user is down, `RewardsRetryJob`
+  tries again.
+- **Everything is configuration.** Offers and their item groups (by category or item id) are
+  `atlas.promo.offers.*` and `atlas.promo.item-groups.*` in service-promo; `nacos/service-promo.yaml`
+  changes an amount, the hours or switches an offer off live. A broken offer (for example an unknown item
+  group) is logged once and skipped; the others keep working.
+- **If service-promo is down**, orders go through at full price: the cart says offers cannot be checked,
+  and an order placed then says so too (`offersUnavailable: true`), so the customer can cancel before
+  paying.
+
 ## API
 
 Everything goes through the gateway at `http://localhost:9000/api`. Only login is public; every other
@@ -397,10 +439,12 @@ call needs `Authorization: Bearer <token>`. The gateway turns the token into `X-
 | GET | `/promo/events/current` | any | The running event (name, theme, day N of M, double beans today) or `null` |
 | GET | `/promo/advent` | any | The advent calendar: 12 doors with their state (OPENED, TODAY, MISSED, LOCKED); gifts only for opened doors |
 | POST | `/promo/advent/open/{day}` | customer, member | Open today's door: the gift is added once; opening it again returns the same door |
+| GET | `/promo/offers` | any | The offers with what they need, what they give (EN/ZH), their hours, whether they apply now, and a suggested set |
 | GET | `/menu/drinks` | any | Whole menu: categories, option groups with surcharges, items (cached; seasonal items only in season) |
 | GET | `/menu/drink/{id}` | any | One item with its options and stock (cached) |
 | GET | `/order/store` | any | Opening hours and whether the store is open now |
-| POST | `/order/place` | customer | `{items: [{drinkId, quantity, options?}], couponId?}` with options like `{"SIZE": "L", "MILK": "OAT"}` → aggregated order |
+| POST | `/order/quote` | any | Same body as `/order/place` without the coupon → `{subtotal, offers, offerDiscount, total, gift, hints, offersUnavailable}`; reserves nothing |
+| POST | `/order/place` | customer | `{items: [{drinkId, quantity, options?}], couponId?}` with options like `{"SIZE": "L", "MILK": "OAT"}` → aggregated order with the applied `offers`, `offerDiscount` and the promised `gift`, plus `offersUnavailable` |
 | GET | `/order/my` | customer | Own orders, newest first |
 | GET | `/order/{orderNo}` | owner, barista | One order (others get 404), with step times; while it waits at the bar also `progress: {ordersAhead, itemsAhead, waitMinutes}`. Only the owner gets the pickup code |
 | POST | `/order/pay/{orderNo}` | owner | Pay from the wallet; returns the pickup code and `beanBoost` (200 on a double-beans day) |
@@ -421,7 +465,8 @@ call needs `Authorization: Bearer <token>`. The gateway turns the token into `X-
 
 Internal endpoints (wallet deduct/restore, coupon validate/use/restore, `/rewards/earn` and
 `/rewards/grant`, menu prices, stock and `/menu/catalog`, service-order's `/internal/...` reads for the
-assistant, and service-promo's `/promo/internal/seasons` and `/promo/internal/boost`) are called only by
+assistant, and service-promo's `/promo/internal/seasons`, `/promo/internal/boost` and
+`/promo/internal/offers/quote`) are called only by
 other services over Feign. The gateway has no route for them, so from outside they are 404.
 
 **Responses** always use one envelope: `{"code": 200, "message": "success", "data": ...}`. Business
@@ -460,8 +505,8 @@ real HTTP statuses.
 | BR-02 | Every item must exist, be on sale and have enough stock; every chosen option must be offered for it |
 | BR-03 | At most 10 of one item (all options together) and 20 items per order |
 | BR-04 | Prices always come from service-menu, never from the client: base price + option surcharges |
-| BR-05 | A coupon must belong to the user, be unused, not expired, and the subtotal must reach its minimum; one per order |
-| BR-06 | Pay amount = subtotal − discount, never below 0 |
+| BR-05 | A coupon must belong to the user, be unused, not expired, and the amount must reach its minimum; one per order |
+| BR-06 | Pay amount = subtotal − offers − coupon, never below 0 |
 | BR-07 | A frozen user cannot order |
 | BR-08 | Payment needs a wallet balance ≥ the pay amount |
 | BR-09 | An unpaid order is cancelled after 10 minutes; stock and coupon are restored |
@@ -475,6 +520,10 @@ real HTTP statuses.
 | BR-17 | An advent door opens only on its own day (Asia/Shanghai), only for members, and gives its gift once per customer |
 | BR-18 | Seasonal items are on sale only while their event runs; if that cannot be checked, they are not |
 | BR-19 | An order paid on a double-beans day earns beans × the event's boost (200 %, at most 500 %) at pickup, rounded down once; payment never fails because of events |
+| BR-20 | Offers are priced by service-promo from the menu's prices; each item counts in at most one set, the combination that saves the most is applied automatically, and an offer applies only within its hours |
+| BR-21 | Offers come off before the coupon; the coupon's minimum spend counts the amount after offers |
+| BR-22 | If offers cannot be checked, the order is placed at full price and the customer is told |
+| BR-23 | An offer's gift coupon is issued at pickup, to members only, once per order; an unconfirmed gift is retried |
 
 ```mermaid
 stateDiagram-v2
@@ -504,7 +553,7 @@ The front end notices by polling (every 4 s while an order is at the bar).
 
 ## Testing
 
-**Unit tests, no infrastructure needed** (84 tests):
+**Unit tests, no infrastructure needed** (100 tests):
 
 - `StockConcurrencyTest` fires 20 parallel deductions at the 3 remaining Lattes and checks that exactly
   3 succeed and stock ends at 0. It also covers multi-cup orders, options sharing one stock, an order
@@ -532,6 +581,14 @@ The front end notices by polling (every 4 s while an order is at the bar).
   when service-promo is down); 4 more in service-user (a gift is given once per ref, coupon gifts,
   members only, double beans) and 2 in service-order (boost stored at payment and used at pickup,
   payment without service-promo).
+- Offers: `OfferServiceTest` (10, service-promo, with the shipped configuration): Study Session and its
+  hours, a live change of amount and hours, the best combination (free Babyccino beats Study Session,
+  leftovers give hints), Little Ones capped at 3, Family Table rounding, kids' drinks and pastries not
+  counting for the gift, a broken or disabled offer left out, a discount never above the set's price, bad
+  lines rejected. 5 in `OrderLifecycleTest`: offers before the coupon whose minimum counts what is left,
+  full price when service-promo is down, a quote reserves nothing, the gift coupon issued once at pickup,
+  and a gift waiting for service-user and skipped for non-members. `MenuPricingTest` checks the kids'
+  drinks (no espresso option).
 - service-assistant (22 tests): `RecommenderTest` (scores, reasons, usual options, nothing unorderable),
   `RuleAssistantTest` (intents in English and Chinese), `LlmAssistantTest` (a scripted fake model drives
   the tool loop: cards only for real items at the menu's price, the support offer, the round limit, and
@@ -579,6 +636,13 @@ to expect.
 - **The event calendar is configuration, not an admin page.** Dates, gifts and double-beans days are
   YAML in service-promo, changeable live in Nacos. Enough for a store's yearly calendar; a marketing team
   would want a back office.
+- **Offers are searched, not ordered by priority.** With few offers and at most 20 items, service-promo
+  tries the combinations of sets (bounded to 20 000 steps) and keeps the cheapest for the customer.
+  Simple rules like "first matching offer wins" give a worse price whenever two offers share an item.
+  A chain with hundreds of offers would need an optimiser or stricter rules.
+- **Offer gifts follow the beans.** The coupon is issued at pickup through the same idempotent grant as
+  advent gifts, so a refund never has to take a coupon back, and a lost answer is retried without giving
+  it twice.
 - **The double-beans boost is decided at payment.** That is when the customer commits; deciding at pickup
   would make the same order earn differently depending on how busy the bar was.
 - **Seasonal items fail closed.** If service-menu cannot ask service-promo, it hides them rather than
@@ -634,7 +698,7 @@ atlas-cloud/
 ├── service-menu/            menu, options, prices, stock, Redis cache (H2)
 ├── service-order/           order flow, Feign clients + fallbacks, Sentinel rules, lifecycle, timeout job (H2)
 ├── service-assistant/       chat assistant (Qwen + rules), recommender, support requests (H2)
-├── service-promo/           seasonal event calendar, advent doors, double-beans days (H2)
+├── service-promo/           seasonal event calendar, advent doors, double-beans days, offers (H2)
 ├── api-gateway/             routes, JWT filter, CORS
 ├── atlas-web/               Vue 3 front end, English and 简体中文
 ├── scripts/demo.mjs         end-to-end demo and test driver

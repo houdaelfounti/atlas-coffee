@@ -12,7 +12,7 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
 
 ### 2. Problem and scope
 
-- Luckin-style ordering: browse a 44-item menu, customise drinks (size, temperature, sweetness, milk,
+- Luckin-style ordering: browse a 48-item menu (with drinks for little ones), customise drinks (size, temperature, sweetness, milk,
   espresso, flavour, topping), order with a coupon, pay from a wallet, follow the queue, cancel for a refund until the
   barista starts, pick up with a code. English and 简体中文.
 - Two roles: customer and barista (who also answers support requests).
@@ -20,10 +20,12 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
 - Atlas Rewards: a free membership; beans earned at pickup, Green and Gold levels, beans exchanged for coupons.
 - Seasonal events: at Christmas a festive theme, four holiday items, an advent calendar (a gift behind
   each day's door) and double-beans days, all switched by dates in Nacos.
+- Offers and combos: Study Session, Family Table, Little Ones (a free Babyccino), Bring a Friend (a coupon
+  for the next visit); applied automatically in the combination that saves the customer most.
 - The brief asked for more than CRUD: one request crosses services, checks rules, changes state and
   returns an aggregated object. Here that is `POST /order/place`.
-- By the numbers: 6 services + gateway + Vue front end, 19 business rules, 19 acceptance tests,
-  7 governance capabilities, 84 unit tests, about 9,900 lines of Java (tests included) and 4,300 of Vue,
+- By the numbers: 6 services + gateway + Vue front end, 23 business rules, 19 acceptance tests,
+  7 governance capabilities, 100 unit tests, about 11,500 lines of Java (tests included) and 5,000 of Vue,
   JavaScript and CSS.
 
 ### 3. Architecture and service split
@@ -36,8 +38,9 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
   - service-order orchestrates and owns orders.
   - service-assistant owns support requests and the chat; it reads the others only through
     shared contracts (menu catalog, order history, popular items, hours) over Feign.
-  - service-promo owns the event calendar and the opened advent doors. Others ask it two small
-    questions (which seasons are on, today's bean boost) and work without it.
+  - service-promo owns the event calendar, the opened advent doors and the offers. Others ask it three
+    small questions (which seasons are on, today's bean boost, what this cart's offers are) and work
+    without it.
 - Rules: no code dependencies between services, each owns its tables, only DTOs cross boundaries,
   calls by service name.
 
@@ -45,8 +48,9 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
 
 - Sequence diagram from the README.
 - Rule checks along the way: store open, user not frozen, every option offered for its drink,
-  server-side prices (base + option surcharges), coupon, atomic stock.
-- The answer aggregates three services: order + items, user summary, coupon summary.
+  server-side prices (base + option surcharges), offers on those prices, coupon after the offers,
+  atomic stock.
+- The answer aggregates four services: order + items, offers applied, user summary, coupon summary.
 - On failure after the stock deduction: undo in reverse order (coupon, then stock).
 
 ### 5. Business rules and the order lifecycle
@@ -59,6 +63,9 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
 - After payment: queue position and wait estimate, a ready alert on any page, step times on the tracker.
 - After pickup (BR-13 to BR-16): beans credited once per order, 1 per ¥1 paid, Gold +20 %; a reward is a
   coupon, so checkout reuses BR-05 unchanged.
+- Offers (BR-20 to BR-23): priced by service-promo from the menu's prices, each item in one set, the best
+  combination wins; offers before the coupon; full price if they cannot be checked; gift coupons at
+  pickup, once per order.
 
 ### 6. Consistency and concurrency
 
@@ -93,8 +100,8 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
 ### 8. Registry, configuration, load balancing
 
 - Nacos registry: services find each other by name.
-- Nacos Config: opening hours, the order rate limit, the prep time per item and the event calendar
-  change live. Demo: closing the store takes effect in about a second, with a log line, no restart;
+- Nacos Config: opening hours, the order rate limit, the prep time per item, the event calendar and
+  the offers (amounts, hours, on/off) change live. Demo: closing the store takes effect in about a second, with a log line, no restart;
   moving the Christmas dates switches the theme, the holiday menu and the doors.
 - LoadBalancer: two service-user instances, calls alternate between 8071 and 8072.
 
@@ -125,6 +132,8 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
 - Drink pictures are drawn as SVG from a key in the menu data (no image files); hot and iced cups differ.
 - Seasonal theme from one attribute on `<html>` set from the running event: garland, CSS snowfall (off
   with reduced motion), banner, advent calendar page with door states.
+- Offer cards above the menu ("Add the set"), and a cart priced by the server as it changes: applied
+  sets, "Add a pastry to get Study Session" hints, the gift promised at pickup.
 - Talks only to the gateway; 401 → back to login, 429 → "store is busy" warning, 503 → clear error.
 - Polling: the customer sees the barista's progress without reloading, and a toast, chime, browser
   notification and blinking tab title when the order is ready.
@@ -141,7 +150,8 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
   - Seata or MQ with an outbox.
   - MySQL for every service.
   - `sentinel-datasource-nacos` for persistent rules.
-  - Offers and combos (in service-promo), coffee community spaces (service-community).
+  - Coffee community spaces (service-community).
+  - An admin page for offers and events instead of YAML in Nacos.
 
 ## Questions to expect
 
@@ -163,6 +173,22 @@ order, so it is a snapshot, like prices.
 **Can a customer open tomorrow's door by changing their phone's clock?**
 No. The server decides which door is today, from its own clock in the store's time zone; the page only
 shows what the server says. A request for another door gets 1018.
+
+**How does the system choose between two offers that want the same item?**
+It does not use a priority list. service-promo tries the combinations of sets (each item in at most one
+set, bounded to 20 000 steps) and keeps the one that saves the customer most. A Latte, a Babyccino and a
+croissant get the free Babyccino (¥8) rather than the Study Session (¥6), and the cart suggests adding a
+coffee to get both. With 4 offers and at most 20 items the search is instant; a chain with hundreds of
+offers would need an optimiser or stricter rules.
+
+**Why are offers applied before the coupon?**
+So one order cannot use a set to reach a coupon's minimum and then not pay that amount. The coupon's
+minimum spend counts what is left after the sets (BR-21), which is what most chains do. Tested in
+`OrderLifecycleTest` (41 − 6 = 35 is checked against the coupon, not 41).
+
+**What if service-promo answers slowly or not at all during checkout?**
+The Feign call has a fallback: the order is priced at full price, marked `offersUnavailable`, and the
+customer is told before paying (they can cancel). Ordering never depends on marketing being up.
 
 **Why credit beans at pickup and not at payment?**
 Only completed orders earn, so a refund or cancellation never has to take beans back (no negative

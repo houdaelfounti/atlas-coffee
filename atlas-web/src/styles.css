@@ -461,6 +461,43 @@ body::after {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; animation-delay: 0s !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }
 
+/* ---------------------------------------------------------------- Offers and combos (service-promo)
+   Cards above the menu (OfferStrip.vue); in the cart, the combos applied, hints and the gift coupon. */
+.offers { margin: 0 0 26px; }
+.offers-head { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.offers-head h2 { font-size: 1.05rem; }
+.offers-head p { margin: 0; }
+.offer-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.offer { --offer: var(--brand); --offer-soft: var(--brand-soft); position: relative; overflow: hidden; padding: 14px 14px 12px; display: flex; flex-direction: column; gap: 6px; animation: card-in 0.5s cubic-bezier(0.2, 0.75, 0.25, 1) backwards; animation-delay: calc(var(--i, 0) * 50ms); transition: transform 0.22s ease, box-shadow 0.22s ease; }
+.offer::before { content: ''; position: absolute; inset: 0 0 auto; height: 4px; background: var(--offer); }
+.offer:not(.later):hover { transform: translateY(-2px); box-shadow: 0 2px 4px rgba(43, 33, 27, 0.06), 0 10px 24px rgba(43, 33, 27, 0.09); }
+.offer.later { opacity: 0.7; }
+.offer-study { --offer: #3f6fa8; --offer-soft: #e6eff8; }
+.offer-family { --offer: #b8691a; --offer-soft: #fbefd9; }
+.offer-little-ones { --offer: #c0567a; --offer-soft: #fbe8ef; }
+.offer-pair { --offer: #2f7d4f; --offer-soft: #e3f2e8; }
+.offer-art { display: flex; align-items: center; min-height: 48px; padding: 4px 10px; border-radius: 10px; background: var(--offer-soft); }
+.offer-art .drink-art + .drink-art { margin-left: -6px; }
+.offer-title { display: flex; align-items: center; justify-content: space-between; gap: 4px 8px; flex-wrap: wrap; }
+.offer-badge { font-size: 0.78rem; font-weight: 700; color: var(--offer); background: var(--offer-soft); padding: 2px 9px; border-radius: 999px; white-space: nowrap; }
+.offer-desc { margin: 0; color: var(--muted); font-size: 0.84rem; flex: 1; }
+.offer-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.offer-meta { margin: 0; display: flex; flex-wrap: wrap; gap: 2px 10px; color: var(--offer); font-weight: 600; }
+.offer-add { margin-left: auto; }
+
+.totals .offer-line dt, .totals .offer-line dd { color: var(--success); }
+.totals .offer-line dd { font-weight: 600; }
+.totals.stale { opacity: 0.6; transition: opacity 0.15s; }
+.offer-hints { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; color: var(--accent); font-weight: 600; }
+.offer-hints li::before { content: '+ '; }
+.gift-note { color: var(--success); }
+
+/* Phones: one row of offer cards that scrolls sideways instead of a tall stack. */
+@media (max-width: 560px) {
+  .offer-row { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 80%; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 6px; }
+  .offer { scroll-snap-align: start; }
+}
+
 /* ---------------------------------------------------------------- Seasonal events (service-promo)
    The running event's theme is an attribute on <html> (events.js): [data-event="christmas"].
    Without an event nothing below applies, so the regular look is untouched. */

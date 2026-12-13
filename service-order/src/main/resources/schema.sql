@@ -25,6 +25,15 @@ CREATE TABLE IF NOT EXISTS t_order (
     beans_earned    INT,
     -- Event bonus recorded at payment (BR-19): 200 = double beans; NULL before payment (= 100).
     bean_boost      INT,
+    -- Offers (BR-20 to BR-23), recorded when the order is placed. offer_discount comes off before the coupon
+    -- (discount_amount); offers holds the combos applied (JSON) for the receipt.
+    offer_discount  DECIMAL(10,2) NOT NULL DEFAULT 0,
+    offers          VARCHAR(1000),
+    -- A coupon the order earns for the next visit (JSON), issued at pickup to members: PENDING until then
+    -- (and while service-user cannot be reached), GIVEN once issued, SKIPPED for a customer who is not a member.
+    gift            VARCHAR(600),
+    gift_state      VARCHAR(10),
+    gift_coupon_id  BIGINT,
     CONSTRAINT uk_order_no UNIQUE (order_no)
 );
 CREATE INDEX IF NOT EXISTS idx_order_user ON t_order (user_id);

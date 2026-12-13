@@ -55,4 +55,19 @@ public class Order {
 
     /** Event bean boost recorded at payment (200 = double beans); null before payment. */
     private Integer beanBoost;
+
+    /** Taken off by combos (BR-20), before the coupon. */
+    private BigDecimal offerDiscount;
+
+    /** JSON list of the combos applied (AppliedOfferDTO), or null. */
+    private String offers;
+
+    /** JSON of the coupon the order earns at pickup (OfferGiftDTO), or null. */
+    private String gift;
+
+    /** PENDING, GIVEN or SKIPPED; null when the order earns no gift. */
+    private String giftState;
+
+    /** The coupon service-user issued for the gift. */
+    private Long giftCouponId;
 }

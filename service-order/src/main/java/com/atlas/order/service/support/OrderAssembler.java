@@ -1,6 +1,8 @@
 package com.atlas.order.service.support;
 
+import com.atlas.common.dto.AppliedOfferDTO;
 import com.atlas.common.dto.LocalizedText;
+import com.atlas.common.dto.OfferGiftDTO;
 import com.atlas.common.dto.OrderItemRequest;
 import com.atlas.common.dto.PricedItem;
 import com.atlas.common.dto.PricedOption;
@@ -12,6 +14,7 @@ import com.atlas.order.config.OrderProperties;
 import com.atlas.order.entity.Order;
 import com.atlas.order.entity.OrderItem;
 import com.atlas.order.mapper.OrderItemMapper;
+import com.atlas.order.vo.OrderGiftVO;
 import com.atlas.order.vo.OrderItemVO;
 import com.atlas.order.vo.OrderProgressVO;
 import com.atlas.order.vo.OrderVO;
@@ -19,6 +22,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -30,6 +34,8 @@ import java.util.stream.Collectors;
 public class OrderAssembler {
 
     private static final TypeReference<List<PricedOption>> OPTIONS = new TypeReference<>() {
+    };
+    private static final TypeReference<List<AppliedOfferDTO>> OFFERS = new TypeReference<>() {
     };
 
     private final OrderItemMapper orderItemMapper;
@@ -96,10 +102,52 @@ public class OrderAssembler {
                         readOptions(i.getOptions()), i.getPrice(), i.getQuantity(), i.getSubTotal()))
                 .toList();
         return new OrderVO(o.getOrderNo(), o.getUserId(), o.getStatus(),
-                o.getTotalAmount(), o.getDiscountAmount(), o.getPayAmount(),
+                o.getTotalAmount(), o.getOfferDiscount() == null ? BigDecimal.ZERO.setScale(2) : o.getOfferDiscount(),
+                o.getDiscountAmount(), o.getPayAmount(),
                 o.getCouponId(), o.getPickupCode(), o.getCreateTime(), o.getPayTime(), payDeadline(o),
-                o.getPrepareTime(), o.getReadyTime(), o.getPickupTime(), o.getRefundTime(), o.getBeansEarned(), o.getBeanBoost(), progress,
-                itemVOs);
+                o.getPrepareTime(), o.getReadyTime(), o.getPickupTime(), o.getRefundTime(), o.getBeansEarned(), o.getBeanBoost(),
+                readOffers(o.getOffers()), giftVO(o), progress, itemVOs);
+    }
+
+    // ---------------------------------------------------------------- offers (JSON snapshots on the order)
+
+    public String writeOffers(List<AppliedOfferDTO> offers) {
+        return offers == null || offers.isEmpty() ? null : write(offers);
+    }
+
+    public String writeGift(OfferGiftDTO gift) {
+        return gift == null ? null : write(gift);
+    }
+
+    public OfferGiftDTO readGift(String json) {
+        return json == null || json.isBlank() ? null : read(json, new TypeReference<>() {
+        });
+    }
+
+    private List<AppliedOfferDTO> readOffers(String json) {
+        return json == null || json.isBlank() ? List.of() : read(json, OFFERS);
+    }
+
+    private OrderGiftVO giftVO(Order o) {
+        OfferGiftDTO g = readGift(o.getGift());
+        return g == null ? null : new OrderGiftVO(g.getOfferCode(), g.getOfferName(), g.getCouponName(), g.getDiscount(),
+                g.getMinSpend(), g.getValidDays(), o.getGiftState());
+    }
+
+    private String write(Object value) {
+        try {
+            return objectMapper.writeValueAsString(value);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Cannot store the offers of an order", e);
+        }
+    }
+
+    private <T> T read(String json, TypeReference<T> type) {
+        try {
+            return objectMapper.readValue(json, type);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Cannot read the offers of an order", e);
+        }
     }
 
     private String writeOptions(List<PricedOption> options) {

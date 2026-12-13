@@ -7,8 +7,8 @@ import lombok.NoArgsConstructor;
 import java.math.BigDecimal;
 
 /**
- * A gift for an Atlas Rewards member from another service (service-promo's advent doors): bonus beans,
- * a coupon, or both. {@code ref} makes it unique: service-user grants each ref once, so a repeated call
+ * A gift for an Atlas Rewards member from another service (service-promo's advent doors, service-order's
+ * offer gifts at pickup): bonus beans, a coupon, or both. {@code ref} makes it unique: service-user grants each ref once, so a repeated call
  * returns the first result instead of giving the gift again.
  */
 @Data

@@ -15,6 +15,8 @@ export const api = {
 
   store: () => http.get('/order/store'),
   placeOrder: (items, couponId) => http.post('/order/place', { items, couponId }),
+  // The cart's price now (menu prices + offers + hints), reserving nothing.
+  quote: (items) => http.post('/order/quote', { items }),
   myOrders: () => http.get('/order/my'),
   order: (orderNo) => http.get(`/order/${orderNo}`),
   pay: (orderNo) => http.post(`/order/pay/${orderNo}`),
@@ -25,6 +27,8 @@ export const api = {
   currentEvent: () => http.get('/promo/events/current'),
   advent: () => http.get('/promo/advent'),
   openDoor: (day) => http.post(`/promo/advent/open/${day}`),
+  // Offers and combos (service-promo): Study Session, Family Table, Little Ones, Bring a Friend.
+  offers: () => http.get('/promo/offers'),
 
   // Assistant (service-assistant). A chat answer may take a few model round trips: longer timeout.
   assistantInfo: () => http.get('/assistant/info'),

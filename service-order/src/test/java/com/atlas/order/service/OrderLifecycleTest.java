@@ -1,6 +1,16 @@
 package com.atlas.order.service;
 
+import com.atlas.common.dto.AppliedOfferDTO;
 import com.atlas.common.dto.BeansEarnedDTO;
+import com.atlas.common.dto.CouponDTO;
+import com.atlas.common.dto.GrantDTO;
+import com.atlas.common.dto.LocalizedText;
+import com.atlas.common.dto.OfferGiftDTO;
+import com.atlas.common.dto.OfferHintDTO;
+import com.atlas.common.dto.OfferQuoteDTO;
+import com.atlas.common.dto.OrderItemRequest;
+import com.atlas.common.dto.PricedItem;
+import com.atlas.common.dto.UserInfoDTO;
 import com.atlas.common.exception.BizException;
 import com.atlas.common.result.Result;
 import com.atlas.common.result.ResultCode;
@@ -9,13 +19,17 @@ import com.atlas.order.client.MenuClient;
 import com.atlas.order.client.PromoClient;
 import com.atlas.order.client.RewardsClient;
 import com.atlas.order.client.UserClient;
+import com.atlas.order.dto.PlaceOrderRequest;
 import com.atlas.order.entity.Order;
 import com.atlas.order.entity.OrderItem;
 import com.atlas.order.mapper.OrderItemMapper;
 import com.atlas.order.mapper.OrderMapper;
+import com.atlas.order.service.support.OrderAssembler;
 import com.atlas.order.service.support.RewardsCreditor;
 import com.atlas.order.vo.OrderProgressVO;
 import com.atlas.order.vo.OrderVO;
+import com.atlas.order.vo.PlaceOrderVO;
+import com.atlas.order.vo.QuoteVO;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -28,6 +42,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -43,7 +58,9 @@ import static org.mockito.Mockito.*;
 
 /**
  * After payment: refund before preparation, the refund/prepare race, pickup codes hidden from staff and the
- * wait estimate. Runs on the embedded H2 with the other services mocked: no Nacos, Redis or MySQL needed.
+ * wait estimate; rewards at pickup; and offers when an order is placed (prices from the mocked menu, offers
+ * from the mocked promo service). Runs on the embedded H2 with the other services mocked: no Nacos, Redis or
+ * MySQL needed. The store is open all day here, so the tests also pass in the evening.
  */
 @SpringBootTest(properties = {
         "spring.cloud.nacos.discovery.enabled=false",
@@ -52,6 +69,8 @@ import static org.mockito.Mockito.*;
         "spring.cloud.sentinel.enabled=false",
         "atlas.order.timeout-scan-interval-ms=3600000",
         "atlas.order.prep-seconds-per-item=60",
+        "atlas.store.open-hour=0",
+        "atlas.store.close-hour=24",
 })
 class OrderLifecycleTest {
 
@@ -81,6 +100,8 @@ class OrderLifecycleTest {
     private PromoClient promoClient;
     @Autowired
     private RewardsCreditor rewardsCreditor;
+    @Autowired
+    private OrderAssembler assembler;
 
     @BeforeEach
     void remoteCallsSucceed() {
@@ -311,6 +332,185 @@ class OrderLifecycleTest {
         assertThat(paid.status()).isEqualTo(PAID.name());
         assertThat(paid.pickupCode()).isNotNull();
         assertThat(paid.beanBoost()).isEqualTo(100);
+    }
+
+    // ---------------------------------------------------------------- offers (BR-20 to BR-23)
+
+    @Test
+    void offersComeOffBeforeTheCouponWhoseMinimumSpendCountsWhatIsLeft() {
+        long user = customer();
+        pricesAre(americanoLarge(), croissant());                       // 26 + 15 = 41
+        when(promoClient.quoteOffers(anyList())).thenReturn(Result.ok(studySession(null)));
+        when(couponClient.validate(eq(user), eq(COUPON), any())).thenReturn(Result.ok(tenOff(user)));
+        when(couponClient.use(user, COUPON)).thenReturn(Result.ok(true));
+
+        PlaceOrderVO placed = orders.place(user, request(COUPON));
+
+        OrderVO order = placed.order();
+        assertThat(placed.offersUnavailable()).isFalse();
+        assertThat(order.totalAmount()).isEqualByComparingTo("41.00");
+        assertThat(order.offerDiscount()).isEqualByComparingTo("6.00");
+        assertThat(order.discountAmount()).isEqualByComparingTo("10.00");
+        assertThat(order.payAmount()).isEqualByComparingTo("25.00");
+        // The coupon's minimum spend is checked against 41 - 6 = 35 (BR-21).
+        verify(couponClient).validate(eq(user), eq(COUPON), argThat(a -> a.compareTo(new BigDecimal("35.00")) == 0));
+        // service-promo got service-menu's prices and categories, never anything from the client.
+        verify(promoClient).quoteOffers(argThat(lines -> lines.size() == 2
+                && lines.get(0).getCategory().equals("COFFEE")
+                && lines.get(0).getUnitPrice().compareTo(new BigDecimal("26.00")) == 0));
+        // The receipt keeps the offer, also when read back later.
+        assertThat(orders.getDetail(order.orderNo(), user, "CUSTOMER").offers())
+                .extracting(AppliedOfferDTO::getCode).containsExactly("STUDY");
+    }
+
+    @Test
+    void whenPromoIsDownTheOrderGoesThroughAtFullPrice() {
+        long user = customer();
+        pricesAre(americanoLarge(), croissant());
+        when(promoClient.quoteOffers(anyList()))
+                .thenReturn(Result.fail(ResultCode.SERVICE_UNAVAILABLE.getCode(), "The promotions service is unavailable"));
+
+        PlaceOrderVO placed = orders.place(user, request(null));
+
+        assertThat(placed.offersUnavailable()).isTrue();
+        assertThat(placed.order().status()).isEqualTo(CREATED.name());
+        assertThat(placed.order().offerDiscount()).isEqualByComparingTo("0");
+        assertThat(placed.order().payAmount()).isEqualByComparingTo("41.00");
+        assertThat(placed.order().gift()).isNull();
+    }
+
+    @Test
+    void aQuoteReservesNothing() {
+        long user = customer();
+        pricesAre(americanoLarge(), croissant());
+        OfferQuoteDTO offers = studySession(null);
+        offers.getHints().add(new OfferHintDTO("PAIR", text("Bring a Friend"), text("a grown-up drink")));
+        when(promoClient.quoteOffers(anyList())).thenReturn(Result.ok(offers));
+
+        QuoteVO quote = orders.quote(user, request(null));
+
+        assertThat(quote.subtotal()).isEqualByComparingTo("41.00");
+        assertThat(quote.offerDiscount()).isEqualByComparingTo("6.00");
+        assertThat(quote.total()).isEqualByComparingTo("35.00");
+        assertThat(quote.hints()).extracting(OfferHintDTO::getOfferCode).containsExactly("PAIR");
+        assertThat(quote.offersUnavailable()).isFalse();
+        verify(menuClient, never()).deductStock(anyList());
+        verifyNoInteractions(couponClient, userClient);
+    }
+
+    @Test
+    void theGiftCouponIsIssuedAtPickupOnce() {
+        Order order = readyOrderWithGift();
+        when(rewardsClient.earn(anyLong(), eq(order.getOrderNo()), any(), anyInt()))
+                .thenReturn(Result.ok(new BeansEarnedDTO(true, 30, "GREEN")));
+        when(rewardsClient.grant(any())).thenReturn(Result.ok(new GrantDTO(0, giftCoupon(order.getUserId(), 77L), 80, false)));
+
+        OrderVO picked = lifecycle.pickup(order.getOrderNo(), order.getPickupCode());
+
+        assertThat(picked.gift().state()).isEqualTo("GIVEN");
+        assertThat(orderMapper.selectById(order.getId()).getGiftCouponId()).isEqualTo(77L);
+        rewardsCreditor.retryPending();
+        verify(rewardsClient, times(1)).grant(argThat(r -> r.getRef().equals("offer:" + order.getOrderNo())
+                && r.getCouponCode().equals("NEXT5") && r.getBeans() == 0
+                && r.getCouponDiscount().compareTo(new BigDecimal("5.00")) == 0 && r.getCouponValidDays() == 7));
+    }
+
+    @Test
+    void aGiftWaitsForServiceUserAndIsNotForNonMembers() {
+        Order member = readyOrderWithGift();
+        Order stranger = readyOrderWithGift();
+        when(rewardsClient.earn(anyLong(), anyString(), any(), anyInt()))
+                .thenReturn(Result.ok(new BeansEarnedDTO(true, 30, "GREEN")));
+        when(rewardsClient.grant(argThat(r -> r != null && r.getUserId().equals(member.getUserId()))))
+                .thenReturn(Result.fail(ResultCode.SERVICE_UNAVAILABLE.getCode(), "The user service is unavailable"));
+        when(rewardsClient.grant(argThat(r -> r != null && r.getUserId().equals(stranger.getUserId()))))
+                .thenReturn(Result.fail(ResultCode.NOT_A_MEMBER.getCode(), "Join Atlas Rewards first"));
+
+        assertThat(lifecycle.pickup(member.getOrderNo(), member.getPickupCode()).gift().state()).isEqualTo("PENDING");
+        assertThat(lifecycle.pickup(stranger.getOrderNo(), stranger.getPickupCode()).gift().state()).isEqualTo("SKIPPED");
+
+        // service-user is back: the retry job issues the member's coupon; the stranger is not asked again.
+        doReturn(Result.ok(new GrantDTO(0, giftCoupon(member.getUserId(), 78L), 80, false)))
+                .when(rewardsClient).grant(argThat(r -> r != null && r.getUserId().equals(member.getUserId())));
+        rewardsCreditor.retryPending();
+        assertThat(orderMapper.selectById(member.getId()).getGiftState()).isEqualTo("GIVEN");
+        verify(rewardsClient, times(1)).grant(argThat(r -> r != null && r.getUserId().equals(stranger.getUserId())));
+    }
+
+    private long customer() {
+        long user = 5000L + SEQ.incrementAndGet();
+        when(userClient.getById(user)).thenReturn(Result.ok(
+                new UserInfoDTO(user, "test" + user, "CUSTOMER", "ACTIVE", new BigDecimal("100.00"), null)));
+        when(menuClient.deductStock(anyList())).thenReturn(Result.ok(true));
+        return user;
+    }
+
+    private void pricesAre(PricedItem... items) {
+        when(menuClient.prices(anyList())).thenReturn(Result.ok(List.of(items)));
+    }
+
+    private static PlaceOrderRequest request(Long couponId) {
+        PlaceOrderRequest request = new PlaceOrderRequest();
+        request.setItems(List.of(line(3L, Map.of("SIZE", "L")), line(22L, null)));
+        request.setCouponId(couponId);
+        return request;
+    }
+
+    private static OrderItemRequest line(long drinkId, Map<String, String> options) {
+        OrderItemRequest line = new OrderItemRequest();
+        line.setDrinkId(drinkId);
+        line.setQuantity(1);
+        line.setOptions(options);
+        return line;
+    }
+
+    private static PricedItem americanoLarge() {
+        return new PricedItem(3L, "COFFEE", text("Americano"), List.of(), new BigDecimal("26.00"), 1, new BigDecimal("26.00"));
+    }
+
+    private static PricedItem croissant() {
+        return new PricedItem(22L, "BAKERY", text("Butter Croissant"), List.of(), new BigDecimal("15.00"), 1, new BigDecimal("15.00"));
+    }
+
+    private static OfferQuoteDTO studySession(OfferGiftDTO gift) {
+        return new OfferQuoteDTO(new ArrayList<>(List.of(new AppliedOfferDTO("STUDY", text("Study Session"), 1,
+                new BigDecimal("6.00")))), new BigDecimal("6.00"), gift, new ArrayList<>());
+    }
+
+    private static CouponDTO tenOff(long user) {
+        CouponDTO coupon = new CouponDTO();
+        coupon.setId(COUPON);
+        coupon.setUserId(user);
+        coupon.setCode("WELCOME10");
+        coupon.setDiscountAmount(new BigDecimal("10.00"));
+        coupon.setMinSpend(new BigDecimal("30.00"));
+        coupon.setStatus("UNUSED");
+        return coupon;
+    }
+
+    private static CouponDTO giftCoupon(long user, long id) {
+        CouponDTO coupon = tenOff(user);
+        coupon.setId(id);
+        coupon.setCode("NEXT5");
+        coupon.setDiscountAmount(new BigDecimal("5.00"));
+        coupon.setMinSpend(new BigDecimal("25.00"));
+        return coupon;
+    }
+
+    /** A READY order that earned the Bring a Friend coupon when it was placed. */
+    private Order readyOrderWithGift() {
+        Order order = readyOrder();
+        OfferGiftDTO gift = new OfferGiftDTO("PAIR", text("Bring a Friend"), "NEXT5", text("¥5 off your next visit"),
+                new BigDecimal("5.00"), new BigDecimal("25.00"), 7);
+        orderMapper.update(null, new LambdaUpdateWrapper<Order>()
+                .eq(Order::getId, order.getId())
+                .set(Order::getGift, assembler.writeGift(gift))
+                .set(Order::getGiftState, "PENDING"));
+        return orderMapper.selectById(order.getId());
+    }
+
+    private static LocalizedText text(String en) {
+        return new LocalizedText(en, en);
     }
 
     private Order createdOrder() {

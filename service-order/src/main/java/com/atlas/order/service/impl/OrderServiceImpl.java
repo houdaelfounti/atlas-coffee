@@ -3,6 +3,7 @@ package com.atlas.order.service.impl;
 import com.alibaba.csp.sentinel.annotation.SentinelResource;
 import com.alibaba.csp.sentinel.slots.block.BlockException;
 import com.atlas.common.dto.CouponDTO;
+import com.atlas.common.dto.OfferQuoteDTO;
 import com.atlas.common.dto.OrderItemRequest;
 import com.atlas.common.dto.PricedItem;
 import com.atlas.common.dto.UserInfoDTO;
@@ -21,10 +22,12 @@ import com.atlas.order.entity.OrderItem;
 import com.atlas.order.mapper.OrderItemMapper;
 import com.atlas.order.mapper.OrderMapper;
 import com.atlas.order.service.OrderService;
+import com.atlas.order.service.support.OfferPricing;
 import com.atlas.order.service.support.OrderAssembler;
 import com.atlas.order.service.support.StoreClock;
 import com.atlas.order.vo.OrderVO;
 import com.atlas.order.vo.PlaceOrderVO;
+import com.atlas.order.vo.QuoteVO;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import lombok.RequiredArgsConstructor;
@@ -53,6 +56,7 @@ public class OrderServiceImpl implements OrderService {
     private static final String SERVICE_MENU = "service-menu";
     private static final String ROLE_BARISTA = "BARISTA";
     private static final String USER_FROZEN = "FROZEN";
+    private static final String GIFT_PENDING = "PENDING";
 
     private final OrderMapper orderMapper;
     private final OrderItemMapper orderItemMapper;
@@ -63,6 +67,7 @@ public class OrderServiceImpl implements OrderService {
     private final OrderProperties orderProperties;
     private final TransactionTemplate transactionTemplate;
     private final OrderAssembler assembler;
+    private final OfferPricing offerPricing;
 
     /**
      * Core flow (CLAUDE.md 8.3). Checks run first and change nothing; side effects come last
@@ -86,22 +91,23 @@ public class OrderServiceImpl implements OrderService {
             throw new BizException(ResultCode.USER_FROZEN);
         }
 
-        // 3. Every drink is validated and priced by service-menu, never by the client (BR-02, BR-04).
-        List<PricedItem> priced = Remote.call(SERVICE_MENU, () -> menuClient.prices(lines));
-        BigDecimal subtotal = priced.stream()
-                .map(PricedItem::getLineTotal)
-                .reduce(BigDecimal.ZERO, BigDecimal::add)
-                .setScale(2, RoundingMode.HALF_UP);
+        // 3. Every drink is validated and priced by service-menu, never by the client (BR-02, BR-04),
+        //    then service-promo applies the best combos (BR-20); without an answer, full price (BR-22).
+        Priced priced = price(lines, "Order for user " + userId);
+        BigDecimal subtotal = priced.subtotal();
+        BigDecimal offerDiscount = priced.offerDiscount();
+        BigDecimal afterOffers = subtotal.subtract(offerDiscount);
 
-        // 4. Optional coupon (BR-05). The discount never exceeds the subtotal (BR-06).
+        // 4. Optional coupon (BR-05) after the offers: its minimum spend counts what is left to pay (BR-21).
+        //    The discount never exceeds that amount (BR-06).
         Long couponId = request.getCouponId();
         CouponDTO coupon = null;
         BigDecimal discount = BigDecimal.ZERO.setScale(2);
         if (couponId != null) {
-            coupon = Remote.call(SERVICE_USER, () -> couponClient.validate(userId, couponId, subtotal));
-            discount = coupon.getDiscountAmount().min(subtotal);
+            coupon = Remote.call(SERVICE_USER, () -> couponClient.validate(userId, couponId, afterOffers));
+            discount = coupon.getDiscountAmount().min(afterOffers);
         }
-        BigDecimal payAmount = subtotal.subtract(discount).max(BigDecimal.ZERO);
+        BigDecimal payAmount = afterOffers.subtract(discount).max(BigDecimal.ZERO);
 
         // 5. Side effects. Stock deduction is all-or-nothing inside service-menu.
         Remote.call(SERVICE_MENU, () -> menuClient.deductStock(lines));
@@ -117,7 +123,14 @@ public class OrderServiceImpl implements OrderService {
             }
 
             Order order = newOrder(userId, couponId, subtotal, discount, payAmount);
-            List<OrderItem> items = priced.stream().map(assembler::newItem).toList();
+            OfferQuoteDTO offers = priced.offers();
+            order.setOfferDiscount(offerDiscount);
+            if (offers != null) {
+                order.setOffers(assembler.writeOffers(offers.getApplied()));
+                order.setGift(assembler.writeGift(offers.getGift()));
+                order.setGiftState(offers.getGift() == null ? null : GIFT_PENDING);
+            }
+            List<OrderItem> items = priced.items().stream().map(assembler::newItem).toList();
             transactionTemplate.executeWithoutResult(tx -> {
                 orderMapper.insert(order);
                 items.forEach(item -> {
@@ -125,18 +138,35 @@ public class OrderServiceImpl implements OrderService {
                     orderItemMapper.insert(item);
                 });
             });
-            log.info("Order {} CREATED for user {}: subtotal {}, discount {}, pay {}",
-                    order.getOrderNo(), userId, subtotal, discount, payAmount);
+            log.info("Order {} CREATED for user {}: subtotal {}, offers {}{}, coupon {}, pay {}{}",
+                    order.getOrderNo(), userId, subtotal, offerDiscount, describeOffers(offers), discount, payAmount,
+                    offers != null && offers.getGift() != null ? ", gift " + offers.getGift().getCouponCode() + " at pickup" : "");
 
             return new PlaceOrderVO(
                     assembler.toVO(order, items),
                     new PlaceOrderVO.UserSummary(user.getId(), user.getUsername(), user.getWalletBalance()),
                     coupon == null ? null
-                            : new PlaceOrderVO.CouponSummary(coupon.getId(), coupon.getCode(), discount));
+                            : new PlaceOrderVO.CouponSummary(coupon.getId(), coupon.getCode(), discount),
+                    offers == null);
         } catch (RuntimeException e) {
             compensate(lines, couponUsed ? couponId : null, e);
             throw e;
         }
+    }
+
+    @Override
+    public QuoteVO quote(Long userId, PlaceOrderRequest request) {
+        List<OrderItemRequest> lines = mergeLines(request.getItems());
+        checkQuantityLimits(lines);
+        Priced priced = price(lines, "Cart quote for user " + userId);
+        OfferQuoteDTO offers = priced.offers();
+        return new QuoteVO(priced.subtotal(),
+                offers == null ? List.of() : offers.getApplied(),
+                priced.offerDiscount(),
+                priced.subtotal().subtract(priced.offerDiscount()),
+                offers == null ? null : offers.getGift(),
+                offers == null ? List.of() : offers.getHints(),
+                offers == null);
     }
 
     /** Sentinel block handler for {@link #place}: same parameters plus the BlockException. */
@@ -163,6 +193,37 @@ public class OrderServiceImpl implements OrderService {
         // Only the customer sees the pickup code: staff must be shown it at the counter (BR-11).
         OrderVO vo = assembler.toVO(order);
         return owner ? vo : vo.withoutPickupCode();
+    }
+
+    // ---------------------------------------------------------------- pricing
+
+    /** Lines priced by service-menu, their subtotal and service-promo's offers (null: not available). */
+    private record Priced(List<PricedItem> items, BigDecimal subtotal, OfferQuoteDTO offers) {
+
+        BigDecimal offerDiscount() {
+            return offers == null ? BigDecimal.ZERO.setScale(2) : offers.getDiscount();
+        }
+    }
+
+    private Priced price(List<OrderItemRequest> lines, String forWhat) {
+        List<PricedItem> items = Remote.call(SERVICE_MENU, () -> menuClient.prices(lines));
+        BigDecimal subtotal = items.stream()
+                .map(PricedItem::getLineTotal)
+                .reduce(BigDecimal.ZERO, BigDecimal::add)
+                .setScale(2, RoundingMode.HALF_UP);
+        return new Priced(items, subtotal, offerPricing.quote(items, subtotal, forWhat));
+    }
+
+    private static String describeOffers(OfferQuoteDTO offers) {
+        if (offers == null) {
+            return " (service-promo unavailable, full price)";
+        }
+        if (offers.getApplied().isEmpty()) {
+            return "";
+        }
+        return offers.getApplied().stream()
+                .map(o -> o.getCode() + (o.getTimes() > 1 ? " x" + o.getTimes() : ""))
+                .collect(Collectors.joining(", ", " (", ")"));
     }
 
     // ---------------------------------------------------------------- rules

@@ -8,6 +8,7 @@ import com.atlas.order.service.OrderLifecycleService;
 import com.atlas.order.service.OrderService;
 import com.atlas.order.vo.OrderVO;
 import com.atlas.order.vo.PlaceOrderVO;
+import com.atlas.order.vo.QuoteVO;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
@@ -34,6 +35,13 @@ public class OrderController {
     public Result<PlaceOrderVO> place(@RequestHeader(value = AuthHeaders.USER_ID, required = false) Long userId,
                                       @Valid @RequestBody PlaceOrderRequest request) {
         return Result.ok(orderService.place(Caller.requireUser(userId), request));
+    }
+
+    /** The cart's price right now, with offers and hints; reserves nothing (BR-20). */
+    @PostMapping("/quote")
+    public Result<QuoteVO> quote(@RequestHeader(value = AuthHeaders.USER_ID, required = false) Long userId,
+                                 @Valid @RequestBody PlaceOrderRequest request) {
+        return Result.ok(orderService.quote(Caller.requireUser(userId), request));
     }
 
     @GetMapping("/my")

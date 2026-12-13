@@ -13,6 +13,8 @@ import OptionSheet from '../components/OptionSheet.vue'
 import { beansFor, loadRewards, rewards } from '../rewards'
 import { boostToday, loadEvent } from '../events'
 import EventBanner from '../components/EventBanner.vue'
+import OfferStrip from '../components/OfferStrip.vue'
+import { benefitOf, loadOffers, offers } from '../offers'
 
 // BR-03, also enforced by the order service: per item (all options together) and per order.
 const MAX_PER_ITEM = 10
@@ -43,6 +45,7 @@ async function load() {
     // Rewards only feed the "you will earn" line, so they load on the side.
     loadRewards()
     loadEvent()
+    loadOffers()
     const [menuData, storeStatus, myCoupons] = await Promise.all([
       api.drinks(),
       api.store().catch(() => null),
@@ -202,13 +205,102 @@ function more(line) {
   add(line.drink, { ...line, quantity: 1 })
 }
 
+/** "Add the set" on an offer card: all of its items with their options, or none if one cannot be added. */
+function addSet(offer) {
+  const picks = []
+  for (const pick of offer.suggestion) {
+    const drink = menu.value.drinks.find((d) => d.id === pick.drinkId)
+    if (!drink || !available(drink)) {
+      toast(t('offers.itemMissing', { name: drink ? loc(drink.name) : `#${pick.drinkId}` }), 'warn')
+      return
+    }
+    // Only options the item really offers; the server checks them again anyway.
+    const selection = defaultSelection(drink)
+    for (const [group, code] of Object.entries(pick.options || {})) {
+      if (drink.options.some((o) => o.group === group && o.values.includes(code))) selection[group] = code
+    }
+    picks.push({ drink, selection, quantity: pick.quantity })
+  }
+  const perDrink = new Map()
+  for (const p of picks) perDrink.set(p.drink, (perDrink.get(p.drink) || 0) + p.quantity)
+  const total = picks.reduce((n, p) => n + p.quantity, 0)
+  const problem = [...perDrink].map(([drink, n]) => addProblem(drink, n)).find(Boolean)
+    || (cartCount.value + total > MAX_PER_ORDER ? t('cart.limitOrder', { n: MAX_PER_ORDER }) : '')
+  if (problem) {
+    toast(problem, 'warn')
+    return
+  }
+  for (const p of picks) {
+    addLine({
+      drink: p.drink,
+      selection: p.selection,
+      chosen: chosenOptions(p.drink, p.selection, groups.value),
+      unitPrice: unitPrice(p.drink, p.selection, groups.value),
+      quantity: p.quantity,
+    })
+  }
+  toast(t('offers.added', { name: loc(offer.name) }), 'success')
+}
+
+// ---------------------------------------------------------------- server quote (offers, hints)
+
+// The order service prices the cart like a real order (menu prices, then the best combos from service-promo)
+// without reserving anything. Asked again 250 ms after the cart stops changing; older answers are dropped.
+const quote = ref(null)
+const quoteFresh = ref(false)
+let quoteSeq = 0
+let quoteTimer = 0
+
+const cartSignature = computed(() => cart.lines.map((l) => `${l.key}x${l.quantity}`).join('|'))
+
+function cartItems() {
+  return cart.lines.map((l) => ({ drinkId: l.drink.id, quantity: l.quantity, options: l.selection }))
+}
+
+function requestQuote() {
+  clearTimeout(quoteTimer)
+  quoteFresh.value = false
+  const seq = ++quoteSeq
+  if (!cart.lines.length) {
+    quote.value = null
+    return
+  }
+  quoteTimer = setTimeout(async () => {
+    try {
+      const answer = await api.quote(cartItems())
+      if (seq === quoteSeq) {
+        quote.value = answer
+        quoteFresh.value = true
+      }
+    } catch {
+      // No quote (e.g. an item just sold out): the cart falls back to its own estimate; placing the
+      // order shows the real reason.
+      if (seq === quoteSeq) quote.value = null
+    }
+  }, 250)
+}
+
+watch(cartSignature, requestQuote, { immediate: true })
+onBeforeUnmount(() => clearTimeout(quoteTimer))
+
+function hintText(h) {
+  const benefit = benefitOf(h.offerCode)
+  return benefit
+    ? t('offers.hint', { item: loc(h.add), name: loc(h.offerName), benefit })
+    : t('offers.hintPlain', { item: loc(h.add), name: loc(h.offerName) })
+}
+
 // ---------------------------------------------------------------- coupon and totals
+
+const offerDiscount = computed(() => Number(quote.value?.offerDiscount || 0))
+// What is left after the combos: the coupon comes off this and its minimum spend counts it (BR-21).
+const afterOffers = computed(() => Math.max(cartSubtotal.value - offerDiscount.value, 0))
 
 // A coupon is offered only when the server would accept it (BR-05); the server checks again anyway.
 function couponProblem(c) {
   if (c.status !== 'UNUSED') return t('cart.couponUsed')
   if (toDate(c.expireTime) < new Date()) return t('cart.couponExpired')
-  if (cartSubtotal.value < Number(c.minSpend)) return t('cart.couponNeeds', { amount: money(c.minSpend) })
+  if (afterOffers.value < Number(c.minSpend)) return t('cart.couponNeeds', { amount: money(c.minSpend) })
   return ''
 }
 
@@ -220,14 +312,16 @@ function couponLabel(c) {
 
 const selectedCoupon = computed(() => coupons.value.find((c) => c.id === couponId.value) || null)
 
-watch(cartSubtotal, () => {
+// Only judged on a quote for the current cart, so a quote still on its way cannot drop the coupon.
+watch([afterOffers, quoteFresh], () => {
+  if (cart.lines.length && !quoteFresh.value) return
   if (selectedCoupon.value && couponProblem(selectedCoupon.value)) couponId.value = null
 })
 
 const discount = computed(() =>
-  selectedCoupon.value ? Math.min(Number(selectedCoupon.value.discountAmount), cartSubtotal.value) : 0,
+  selectedCoupon.value ? Math.min(Number(selectedCoupon.value.discountAmount), afterOffers.value) : 0,
 )
-const estimatedTotal = computed(() => Math.max(cartSubtotal.value - discount.value, 0))
+const estimatedTotal = computed(() => Math.max(afterOffers.value - discount.value, 0))
 const storeClosed = computed(() => store.value && !store.value.openNow)
 // Atlas Rewards preview (BR-13): what this order would earn at pickup; the server credits the real amount.
 const earnPreview = computed(() => {
@@ -244,7 +338,11 @@ async function placeOrder() {
     const result = await api.placeOrder(items, couponId.value)
     clearCart()
     couponId.value = null
-    toast(t('cart.placed', { minutes: PAY_MINUTES }), 'success')
+    if (result.offersUnavailable) {
+      toast(t('offers.placedFullPrice'), 'warn', 8000)
+    } else {
+      toast(t('cart.placed', { minutes: PAY_MINUTES }), 'success')
+    }
     router.push(`/orders/${result.order.orderNo}`)
   } catch (e) {
     toastError(e)
@@ -285,6 +383,8 @@ function showCart() {
       </div>
 
       <EventBanner />
+
+      <OfferStrip v-if="!loading && !loadError" :offers="offers.list" :drinks="menu.drinks" :disabled="placing" @add="addSet" />
 
       <p v-if="storeClosed" class="notice notice-warn">{{ t('store.closedNotice', { hours: storeHours(store) }) }}</p>
 
@@ -376,11 +476,23 @@ function showCart() {
         </select>
       </label>
 
-      <dl class="totals">
+      <dl class="totals" :class="{ stale: cart.lines.length && !quoteFresh }">
         <div><dt>{{ t('cart.subtotal') }}</dt><dd>{{ money(cartSubtotal) }}</dd></div>
+        <div v-for="o in quote?.offers || []" :key="o.code" class="offer-line">
+          <dt>{{ loc(o.name) }}<span v-if="o.times > 1"> × {{ o.times }}</span></dt>
+          <dd>−{{ money(o.discount) }}</dd>
+        </div>
         <div v-if="discount"><dt>{{ t('cart.discount') }}</dt><dd>−{{ money(discount) }}</dd></div>
         <div class="total"><dt>{{ t('cart.total') }}</dt><dd>{{ money(estimatedTotal) }}</dd></div>
       </dl>
+      <p v-if="quote?.offersUnavailable" class="notice notice-warn small">{{ t('offers.unavailable') }}</p>
+      <ul v-if="quote?.hints?.length" class="offer-hints small">
+        <li v-for="h in quote.hints" :key="h.offerCode">{{ hintText(h) }}</li>
+      </ul>
+      <p v-if="quote?.gift" class="earn-note gift-note small">
+        <template v-if="rewards.status?.member">{{ t('offers.giftMember', { coupon: loc(quote.gift.couponName) }) }}</template>
+        <RouterLink v-else to="/rewards">{{ t('offers.giftJoin', { coupon: loc(quote.gift.couponName) }) }}</RouterLink>
+      </p>
       <p class="muted small">{{ t('cart.note') }}</p>
       <p v-if="cart.lines.length && earnPreview" class="earn-note small">
         <template v-if="rewards.status.member">{{ t(doubleBeans ? 'cart.earnBeansDouble' : 'cart.earnBeans', { beans: earnPreview }) }}</template>

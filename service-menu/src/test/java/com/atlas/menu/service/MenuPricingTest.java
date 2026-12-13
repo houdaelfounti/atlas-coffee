@@ -34,6 +34,7 @@ class MenuPricingTest {
     private static final long CROISSANT = 22L;
     private static final long SANDWICH = 24L;
     private static final long BROWN_SUGAR_OAT_LATTE = 34L;
+    private static final long BABYCCINO = 49L;
 
     @Autowired
     private MenuService menuService;
@@ -48,6 +49,8 @@ class MenuPricingTest {
         assertThat(latte.getOptions()).extracting(PricedOption::getCode)
                 .containsExactly("M", "ICED", "NONE", "WHOLE", "STANDARD", "NO_SYRUP");
         assertThat(latte.getName().getZh()).isEqualTo("拿铁");
+        // service-promo matches combos by category, so every priced line carries it.
+        assertThat(latte.getCategory()).isEqualTo("COFFEE");
     }
 
     @Test
@@ -108,6 +111,18 @@ class MenuPricingTest {
 
         assertThat(croissant.getOptions()).isEmpty();
         assertThat(croissant.getLineTotal()).isEqualByComparingTo("45.00");
+        assertThat(croissant.getCategory()).isEqualTo("BAKERY");
+    }
+
+    @Test
+    void kidsDrinksAreSmallAndCaffeineFree() {
+        PricedItem babyccino = price(BABYCCINO, 1, null);
+
+        assertThat(babyccino.getCategory()).isEqualTo("KIDS");
+        assertThat(babyccino.getUnitPrice()).isEqualByComparingTo("8.00");
+        assertThat(babyccino.getOptions()).extracting(PricedOption::getCode).containsExactly("WHOLE", "COCOA");
+        // No espresso on a kids' drink.
+        assertRejected(BABYCCINO, Map.of("SHOT", "EXTRA"), ResultCode.OPTION_INVALID, "has no espresso option");
     }
 
     @Test
@@ -115,8 +130,8 @@ class MenuPricingTest {
         MenuVO menu = menuService.getMenu();
 
         // The service's full menu (what is cached); the season filter is applied after it, see SeasonalMenuTest.
-        assertThat(menu.getCategories()).hasSize(7);
-        assertThat(menu.getDrinks()).hasSize(48);
+        assertThat(menu.getCategories()).hasSize(8);
+        assertThat(menu.getDrinks()).hasSize(52);
         assertThat(menu.getOptionGroups()).hasSize(8);
         DrinkVO latte = menu.getDrinks().stream().filter(d -> d.getId() == LATTE).findFirst().orElseThrow();
         assertThat(latte.getName().getEn()).isEqualTo("Latte");

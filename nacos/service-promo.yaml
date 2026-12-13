@@ -14,3 +14,14 @@ atlas:
         start: "2026-12-14"
         end: "2026-12-25"
         double-beans: ["2026-12-24", "2026-12-25"]
+    # Offers: change one field and Publish; the next cart quote and order use it.
+    # service-promo logs "Offers changed from Nacos Config: ...". E.g. amount-off: 8 makes Study Session ¥8 off,
+    # enabled: false hides an offer, from-hour moves the start of the study hours.
+    offers:
+      study:
+        enabled: true
+        amount-off: 6.00
+        from-hour: 12
+      family:
+        enabled: true
+        percent-off: 15

@@ -7,8 +7,9 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
- * BR-16: beans for a pickup that happened while service-user was unreachable are credited later.
- * Safe on several instances: service-user credits an order number once.
+ * BR-16 and BR-23: beans and gift coupons for a pickup that happened while service-user was unreachable are
+ * credited later.
+ * Safe on several instances: service-user credits an order number, and a gift ref, once.
  */
 @Slf4j
 @Component

@@ -25,8 +25,14 @@ public class PromoProperties {
     /** By key (christmas, spring-festival, ...). */
     private Map<String, Event> events = new LinkedHashMap<>();
 
-    /** Coupons an advent door can give, by coupon code. */
+    /** Coupons an advent door or a gift offer can give, by coupon code. */
     private Map<String, CouponSpec> coupons = new LinkedHashMap<>();
+
+    /** Combos and gift offers by key (study, family, ...). A map too, so Nacos can change one field. */
+    private Map<String, Offer> offers = new LinkedHashMap<>();
+
+    /** Sets of menu items the offers' slots refer to, by key (coffee, drink, kids, pastry, ...). */
+    private Map<String, ItemGroup> itemGroups = new LinkedHashMap<>();
 
     @Data
     public static class Event {
@@ -74,5 +80,74 @@ public class PromoProperties {
         private BigDecimal discount;
         private BigDecimal minSpend = BigDecimal.ZERO;
         private int validDays = 3;
+    }
+
+    /**
+     * A combo (a set of items for a discount) or a gift (a coupon for the next visit when the order has
+     * enough items). Combos are applied automatically, the best combination for the customer (BR-20).
+     */
+    @Data
+    public static class Offer {
+
+        private boolean enabled = true;
+
+        /** COMBO or GIFT. */
+        private String kind = "COMBO";
+
+        /** Display order. */
+        private int sort = 100;
+
+        private String nameEn;
+        private String nameZh;
+        private String descEn;
+        private String descZh;
+
+        /** Hours of the day it applies, in the store's time zone: from (inclusive) to (exclusive). */
+        private int fromHour = 0;
+        private int toHour = 24;
+
+        /** COMBO: fixed amount off each set. */
+        private BigDecimal amountOff = BigDecimal.ZERO;
+
+        /** COMBO: percent off the items of each set; a slot can override it (100 = that item free). */
+        private int percentOff;
+
+        /** COMBO: how many sets one order can get. */
+        private int maxPerOrder = 1;
+
+        /** COMBO: the items one set needs. GIFT: the items the order needs, e.g. 2 from "drink". */
+        private List<Slot> slots = new ArrayList<>();
+
+        /** GIFT: the coupon (a key of {@code coupons}) a member gets at pickup. */
+        private String giftCoupon;
+
+        /** A ready-made set for the menu's "Add the set" button. */
+        private List<Pick> suggestion = new ArrayList<>();
+    }
+
+    @Data
+    public static class Slot {
+        /** A key of {@code item-groups}. */
+        private String group;
+        private int count = 1;
+        /** Overrides the offer's percentOff for the items of this slot, e.g. 100 for a free Babyccino. */
+        private Integer percentOff;
+    }
+
+    /** Menu items an offer slot accepts: any item of these categories, plus these item ids. */
+    @Data
+    public static class ItemGroup {
+        /** What to add, for hints: "a pastry" / "一份烘焙". */
+        private String labelEn;
+        private String labelZh;
+        private List<String> categories = new ArrayList<>();
+        private List<Long> ids = new ArrayList<>();
+    }
+
+    @Data
+    public static class Pick {
+        private Long drinkId;
+        private int quantity = 1;
+        private Map<String, String> options = new LinkedHashMap<>();
     }
 }

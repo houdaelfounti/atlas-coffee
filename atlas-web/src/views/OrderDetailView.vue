@@ -75,6 +75,16 @@ const closedNotice = computed(() => {
   if (o?.status === 'REFUNDED') return t(o.couponId ? 'order.refundedCoupon' : 'order.refunded', { amount: money(o.payAmount) })
   return t(o?.couponId ? 'order.cancelledCoupon' : 'order.cancelled')
 })
+/** The coupon an offer earns at pickup (Bring a Friend): promised, issued, or members only. */
+const giftNote = computed(() => {
+  const gift = order.value?.gift
+  if (!gift || closed.value) return ''
+  const coupon = loc(gift.couponName)
+  if (gift.state === 'GIVEN') return t('offers.giftGiven', { coupon })
+  if (gift.state === 'SKIPPED') return t('offers.giftSkipped', { name: loc(gift.offerName) })
+  return order.value.status === 'PICKED_UP' ? t('offers.giftPending', { coupon }) : t('offers.giftAtPickup', { coupon })
+})
+
 const totalLabel = computed(() => {
   const o = order.value
   if (o.status === 'REFUNDED') return t('order.refundedAmount')
@@ -188,6 +198,10 @@ async function refund() {
 
       <dl class="totals">
         <div><dt>{{ t('cart.subtotal') }}</dt><dd>{{ money(order.totalAmount) }}</dd></div>
+        <div v-for="o in order.offers || []" :key="o.code" class="offer-line">
+          <dt>{{ loc(o.name) }}<span v-if="o.times > 1"> × {{ o.times }}</span></dt>
+          <dd>−{{ money(o.discount) }}</dd>
+        </div>
         <div v-if="Number(order.discountAmount)"><dt>{{ t('cart.discount') }}</dt><dd>−{{ money(order.discountAmount) }}</dd></div>
         <div class="total">
           <dt>{{ totalLabel }}</dt>
@@ -197,6 +211,10 @@ async function refund() {
 
       <p v-if="isOwner && order.beanBoost > 100 && ['PAID', 'PREPARING', 'READY'].includes(order.status)" class="earn-note earn-double">
         {{ t('order.doubleBeans') }}
+      </p>
+      <p v-if="isOwner && giftNote" class="earn-note gift-note small">
+        <RouterLink v-if="order.gift.state === 'GIVEN'" to="/menu">{{ giftNote }}</RouterLink>
+        <template v-else>{{ giftNote }}</template>
       </p>
       <p v-if="order.status === 'PICKED_UP' && isOwner && order.beansEarned > 0" class="earn-note">
         <RouterLink to="/rewards">{{ t('order.beansEarned', { beans: order.beansEarned }) }}</RouterLink>

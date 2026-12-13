@@ -49,6 +49,7 @@ Do this about 15 minutes before, then do one dry run and reset again.
 | 3b | 3:45 | Assistant and support | 5th service, Feign fan-out, AI fallback |
 | 3c | 4:30 | Atlas Rewards | Cross-service credit at pickup, idempotent ledger |
 | 3d | — | Christmas event (swap with 3c, or show both if time allows) | 6th service, live calendar in Nacos, fail-closed menu |
+| 3e | — | Offers and combos (30 s; can replace 3d) | Pricing across services, best combination, full-price fallback |
 | 4 | 5:00 | Gateway security | JWT, hidden internal endpoints |
 | 5 | 5:20 | Load balancing | LoadBalancer + Feign |
 | 6 | 5:40 | Concurrency | Atomic stock |
@@ -85,8 +86,10 @@ Window A:
    **Hot**: the picture turns into a paper cup. Quantity **2**, **Add to order** (¥70).
 3. **Americano > Choose**, keep the defaults, **Add** (¥22). Open the coupon list: OLD5 is expired and
    BIG30 needs ¥200, so only **WELCOME10** can be picked. Total ¥82.
-4. **Place order.** The order page is one aggregated answer from three services: items, options and
-   prices from the menu, the coupon from the user service, the order itself. Point at the options under
+   The cart also shows what the offers would need ("Add a pastry to get Study Session") and, for a
+   member, the Bring a Friend coupon promised at pickup: two drinks are enough.
+4. **Place order.** The order page is one aggregated answer from four services: items, options and
+   prices from the menu, offers from service-promo, the coupon from the user service, the order itself. Point at the options under
    each line and the 10-minute pay countdown.
 
    > Say: "One click crossed three services: user status, server-side prices including every option,
@@ -192,6 +195,27 @@ the top with four holiday items.
 > store simply runs out of season. The dates live in Nacos, so marketing can move Christmas without a
 > deployment, and each door's gift is given once per customer, even if the customer clicks twice."
 
+### 3e. Offers and combos (30 s)
+
+Window A (alice, cart empty). Above the menu: four offer cards, each with what it needs, what it gives
+and when (Study Session from 12:00).
+
+1. **Little Ones > Add the set**: a Flat White and a Babyccino; the cart says **Little Ones −¥8.00**.
+2. **Butter Croissant > Add** from Bakery. Study Session (coffee + pastry, ¥6) could now apply too, but
+   the Flat White can be in only one set: the cart keeps the free Babyccino (¥8, more for the customer)
+   and hints "Add a coffee to get Study Session (¥6 off)". Add an **Americano**: both sets apply.
+3. Point at the coupon list: a coupon's minimum spend now counts the price after the sets.
+4. Optional, with scene 3d step 4 (service-promo stopped): the cart says "Offers cannot be checked right
+   now, so this order would be at full price", and an order placed then says so in its toast.
+
+> Say: "Offers are configuration in service-promo. The order service sends it the cart at menu prices
+> and it searches for the combination of sets that saves the customer most, so nobody has to pick a
+> deal. The coupon comes after the offers, and the Bring a Friend coupon is given at pickup, once per
+> order, like the beans. If service-promo is down, the order still works at full price and says so."
+
+Optional, in scene 10: in `service-promo.yaml` set `atlas.promo.offers.study.amount-off: 8.00` and
+Publish; the next cart shows −¥8.00 (log `Offers changed from Nacos Config`).
+
 ### 4. Gateway security (20 s)
 
 ```bash
@@ -286,7 +310,7 @@ counts the last 10 seconds, and the successful burst orders would keep the error
 ### 11. Wrap-up (20 s)
 
 > Say: "We saw the registry, the gateway, load balancing, flow control, circuit breaking with
-> fallbacks, caching and live configuration, around a real order flow with twelve business rules.
+> fallbacks, caching and live configuration, around a real order flow with 23 business rules.
 > The main limitation is that there is no distributed transaction manager; in production this would be
 > Seata or a message queue."
 
@@ -310,5 +334,7 @@ in git if you moved them.
 | `lb` shows one port only | The second service-user is not running, or it started less than 5 s ago |
 | Breaker never says "circuit open" | Successful orders in the last 10 s: wait 10 s and run it again |
 | No Christmas look, no holiday items | Today is outside the event dates: move `start` in `service-promo.yaml` (preparation step 2), or service-promo is not running |
+| No Study Session discount | It runs from 12:00; before noon its card says "Not available now". Set `from-hour` in `service-promo.yaml` (Nacos) for a morning recording |
+| The cart says offers cannot be checked | service-promo is not running, or not registered yet (wait a few seconds after starting it) |
 | "This door cannot be opened today" | Each door opens only on its own day in Shanghai time; check today's door number on the banner |
 | service-order is missing in the Sentinel Dashboard, or shows no metrics | Restart service-order with `SENTINEL_CLIENT_IP=192.168.65.254` (README troubleshooting) |

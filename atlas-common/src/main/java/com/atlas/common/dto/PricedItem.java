@@ -17,6 +17,8 @@ import java.util.List;
 public class PricedItem {
 
     private Long drinkId;
+    /** Menu category code, e.g. COFFEE or BAKERY: service-promo matches combos by it. */
+    private String category;
     private LocalizedText name;
     private List<PricedOption> options;
     private BigDecimal unitPrice;

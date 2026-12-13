@@ -101,3 +101,104 @@ atlas:
         discount: 12.00
         min-spend: 50.00
         valid-days: 7
+      # The "Bring a Friend" gift offer below.
+      NEXT5:
+        name-en: ¥5 off your next visit (¥25+)
+        name-zh: 下次满¥25减¥5
+        discount: 5.00
+        min-spend: 25.00
+        valid-days: 7
+    # What the offers' slots accept: any item of these menu categories, plus these item ids.
+    # The Christmas items (category SEASONAL) are listed by id: 26 to 28 are drinks, 29 is a pastry.
+    item-groups:
+      coffee:
+        label-en: a coffee
+        label-zh: 一杯咖啡
+        categories: [COFFEE, SIGNATURE, FRUIT]
+        ids: [26, 27, 28]
+      drink:
+        label-en: a grown-up drink
+        label-zh: 一杯成人饮品
+        categories: [COFFEE, SIGNATURE, FRUIT, TEA, NON_COFFEE]
+        ids: [26, 27, 28]
+      kids:
+        label-en: a kids' drink
+        label-zh: 一杯儿童饮品
+        categories: [KIDS]
+      babyccino:
+        label-en: a Babyccino
+        label-zh: 一杯宝宝奇诺
+        ids: [49]
+      pastry:
+        label-en: a pastry
+        label-zh: 一份烘焙
+        categories: [BAKERY]
+        ids: [29]
+    # Combos are applied automatically, the best combination for the customer, each item in one set at most
+    # (BR-20). Gifts give a coupon for the next visit at pickup, to Atlas Rewards members (BR-23).
+    # Nacos (service-promo.yaml) can change any single field live, e.g. offers.study.amount-off or enabled.
+    offers:
+      study:
+        sort: 1
+        name-en: Study Session
+        name-zh: 自习时光
+        desc-en: A coffee and a pastry to keep you going, from noon until closing.
+        desc-zh: 一杯咖啡配一份烘焙，陪你学习，中午12点至打烊。
+        from-hour: 12
+        to-hour: 24
+        amount-off: 6.00
+        max-per-order: 2
+        slots:
+          - group: coffee
+          - group: pastry
+        suggestion:
+          - drink-id: 3          # Americano, large
+            options: {SIZE: L}
+          - drink-id: 22         # Butter Croissant
+      family:
+        sort: 2
+        name-en: Family Table
+        name-zh: 家庭分享
+        desc-en: Two drinks for the grown-ups, one for the little one and two pastries to share.
+        desc-zh: 两杯成人饮品、一杯儿童饮品和两份烘焙，全家一起分享。
+        percent-off: 15
+        slots:
+          - group: drink
+            count: 2
+          - group: kids
+          - group: pastry
+            count: 2
+        suggestion:
+          - drink-id: 9          # Coconut Latte
+          - drink-id: 7          # Matcha Latte
+          - drink-id: 50         # Kids' Hot Chocolate
+          - drink-id: 22         # Butter Croissant
+          - drink-id: 48         # Portuguese Egg Tart
+      little-ones:
+        sort: 3
+        name-en: Little Ones
+        name-zh: 小小咖啡客
+        desc-en: Every grown-up drink comes with a free Babyccino, up to three per order.
+        desc-zh: 每买一杯成人饮品，送一杯宝宝奇诺，每单最多三杯。
+        max-per-order: 3
+        slots:
+          - group: drink
+          - group: babyccino
+            percent-off: 100
+        suggestion:
+          - drink-id: 2          # Flat White
+          - drink-id: 49         # Babyccino
+      pair:
+        kind: GIFT
+        sort: 4
+        name-en: Bring a Friend
+        name-zh: 好友同享
+        desc-en: Order two or more drinks and Atlas Rewards members get a coupon for their next visit.
+        desc-zh: 一单两杯及以上饮品，阿特拉斯会员获赠下次可用的优惠券。
+        slots:
+          - group: drink
+            count: 2
+        gift-coupon: NEXT5
+        suggestion:
+          - drink-id: 9          # Coconut Latte x2
+            quantity: 2

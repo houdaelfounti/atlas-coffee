@@ -143,7 +143,7 @@ public class MenuServiceImpl implements MenuService {
             BigDecimal unitPrice = chosen.stream()
                     .map(PricedOption::getPriceDelta)
                     .reduce(drink.getPrice(), BigDecimal::add);
-            result.add(new PricedItem(drink.getId(), new LocalizedText(drink.getNameEn(), drink.getNameZh()), chosen,
+            result.add(new PricedItem(drink.getId(), drink.getCategory(), new LocalizedText(drink.getNameEn(), drink.getNameZh()), chosen,
                     unitPrice, item.getQuantity(), unitPrice.multiply(BigDecimal.valueOf(item.getQuantity()))));
         }
         return result;

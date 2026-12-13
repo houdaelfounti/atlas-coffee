@@ -53,6 +53,11 @@ const PALETTE = {
   gingerbread: { bg: '#f6e6d6', bottom: '#d9b48c', top: '#8a4f2a', accent: '#b3362b' },
   peppermint: { bg: '#fbe9ea', bottom: '#5a3022', top: '#f4f1ee', accent: '#c0392b', stripes: true },
   chestnut: { bg: '#f3e8dc', bottom: '#c9a07a', top: '#7a4a2c', accent: '#2f6b46' },
+  // Little ones: small mugs (top: the drink's surface, accent: the mug) and a kid-sized juice cup.
+  babyccino: { bg: '#fdf0e6', top: '#fffaf2', accent: '#7fb3d5' },
+  'kids-chocolate': { bg: '#f6e6dc', top: '#8c5a43', accent: '#e98c8c' },
+  steamer: { bg: '#fbf3e3', top: '#fdf6ea', accent: '#f2c14e', flecks: '#b98a4a' },
+  'apple-juice': { bg: '#f1f7e2', bottom: '#f2c94c', top: '#f7dc7b', accent: '#7bb661', slice: ['#eef6cf', '#9cc35a'] },
   affogato: { bg: '#f4ebe1' },
   croissant: { bg: '#faebd3' },
   muffin: { bg: '#f1e3da' },
@@ -67,6 +72,9 @@ const PALETTE = {
 
 // Items drawn as their own shape instead of a cup.
 const SHAPES = ['affogato', 'croissant', 'muffin', 'sandwich', 'cheesecake', 'tiramisu', 'cookie', 'bagel', 'egg-tart', 'stollen']
+// Kids' warm drinks come in a small mug; the juice in a smaller clear cup.
+const MUGS = ['babyccino', 'kids-chocolate', 'steamer']
+const KID_CUPS = ['apple-juice']
 const CUP_SCALE = { M: 1, L: 1.06, XL: 1.12 }
 const DUST = { COCOA: '#5b3524', CINNAMON: '#a0582a' }
 
@@ -76,12 +84,16 @@ const clipId = `cup-${useId()}`
 const p = computed(() => PALETTE[props.art] || PALETTE.latte)
 const kind = computed(() => {
   if (SHAPES.includes(props.art)) return props.art
+  if (MUGS.includes(props.art)) return 'mug'
   return props.temp === 'HOT' ? 'hot' : 'iced'
 })
 const topping = computed(() => props.options?.TOPPING)
 const dust = computed(() => DUST[topping.value])
 const warm = computed(() => props.options?.HEAT === 'WARM')
-const cupStyle = computed(() => ({ transform: `scale(${CUP_SCALE[props.options?.SIZE] || 1})` }))
+const cupStyle = computed(() => {
+  const base = KID_CUPS.includes(props.art) ? 0.86 : 1
+  return { transform: `scale(${base * (CUP_SCALE[props.options?.SIZE] || 1)})` }
+})
 </script>
 
 <template>
@@ -145,6 +157,28 @@ const cupStyle = computed(() => ({ transform: `scale(${CUP_SCALE[props.options?.
         <rect x="23.5" y="21" width="33" height="6" rx="3" fill="#f3eee8" stroke="#2b211b" stroke-opacity=".15" />
         <rect x="29" y="17" width="22" height="5" rx="2.5" fill="#e9e1d8" />
       </template>
+    </g>
+
+    <!-- Kids' mug: short and round with a handle and a heart, the drink seen from above, warm not hot -->
+    <g v-else-if="kind === 'mug'" class="cup">
+      <g class="steam">
+        <path d="M34 22 q-3 -4 0 -8" stroke="#c9b9ad" stroke-width="2" fill="none" stroke-linecap="round" />
+        <path d="M44 22 q-3 -4 0 -8" stroke="#c9b9ad" stroke-width="2" fill="none" stroke-linecap="round" />
+      </g>
+      <path d="M55 41 q10 0 10 8.5 q0 8.5 -10 8.5" fill="none" :stroke="p.accent" stroke-width="5" stroke-linecap="round" />
+      <path d="M21 34 H57 V57 Q57 66 48 66 H30 Q21 66 21 57 Z" :fill="p.accent" />
+      <path d="M21 34 H57 V57 Q57 66 48 66 H30 Q21 66 21 57 Z" fill="none" stroke="#2b211b" stroke-opacity=".12" stroke-width="1.2" />
+      <path d="M39 55 l-5 -5 a3 3 0 0 1 5 -3.8 a3 3 0 0 1 5 3.8 z" fill="#fff" opacity=".85" />
+      <ellipse cx="39" cy="34" rx="18" ry="4.8" fill="#fff" stroke="#2b211b" stroke-opacity=".12" />
+      <ellipse cx="39" cy="34.3" rx="15.5" ry="3.6" :fill="p.top" />
+      <g v-if="p.flecks" :fill="p.flecks">
+        <circle cx="33" cy="34" r=".7" /><circle cx="40" cy="33.2" r=".6" /><circle cx="45" cy="34.8" r=".7" />
+      </g>
+      <g v-if="dust" class="pop-in" :fill="dust">
+        <circle cx="31" cy="34" r=".9" /><circle cx="36" cy="33" r=".8" /><circle cx="41" cy="34.6" r=".9" />
+        <circle cx="46" cy="33.4" r=".8" /><circle cx="38" cy="35.6" r=".7" /><circle cx="44" cy="35.8" r=".6" />
+      </g>
+      <path v-if="topping === 'CREAM'" class="pop-in" d="M25 34 Q26 26 31 25 Q32 19.5 39 19.5 Q46 19.5 47 25 Q52 26 53 34 Z" fill="#fffaf2" stroke="#e9dccb" stroke-width="1" />
     </g>
 
     <!-- Affogato: a glass with a scoop of ice cream under a pour of espresso -->

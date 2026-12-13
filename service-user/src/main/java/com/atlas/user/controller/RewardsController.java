@@ -50,7 +50,10 @@ public class RewardsController {
         return Result.ok(rewardsService.earn(userId, orderNo, amount, boost));
     }
 
-    /** Internal (service-promo, not routed by the gateway): bonus beans and/or a coupon, once per ref. */
+    /**
+     * Internal (service-promo's advent doors, service-order's offer gifts; not routed by the gateway):
+     * bonus beans and/or a coupon, once per ref.
+     */
     @PostMapping("/grant")
     public Result<GrantDTO> grant(@RequestBody GrantRequest request) {
         return Result.ok(rewardsService.grant(request));

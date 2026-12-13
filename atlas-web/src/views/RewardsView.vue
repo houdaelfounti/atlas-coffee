@@ -7,6 +7,7 @@ import { money, shortNo, toDate } from '../format'
 import { toast, toastError } from '../toast'
 import { loadRewards, newRequestId, rewards } from '../rewards'
 import EventBanner from '../components/EventBanner.vue'
+import { loadOffers, offerName } from '../offers'
 
 const { t } = useI18n()
 
@@ -26,6 +27,8 @@ const progress = computed(() =>
 async function load() {
   loading.value = true
   error.value = ''
+  // Offer names are only for history lines such as "Gift from Bring a Friend"; optional.
+  loadOffers()
   try {
     await loadRewards({ quiet: false })
   } catch (e) {
@@ -78,6 +81,12 @@ async function redeem(r) {
 function day(value) {
   const d = toDate(value)
   return d ? d.toLocaleDateString(localeTag(), { year: 'numeric', month: 'short', day: 'numeric' }) : ''
+}
+
+/** "OFFER:PAIR" (a gift coupon from an offer, e.g. Bring a Friend) -> "PAIR"; anything else -> ''. */
+function offerCode(note) {
+  const m = /^OFFER:([A-Z0-9_]+)$/.exec(note || '')
+  return m ? m[1] : ''
 }
 
 /** "ADVENT:3" (an advent door gift) -> 3; anything else -> 0. */
@@ -195,6 +204,7 @@ function minSpendText(r) {
             <span class="bean-what">
               <RouterLink v-if="h.kind === 'EARN'" :to="`/orders/${h.ref}`">{{ t('rewards.earnLine', { no: shortNo(h.ref) }) }}</RouterLink>
               <RouterLink v-else-if="h.kind === 'BONUS' && adventDay(h.ref)" to="/event">{{ t('rewards.adventLine', { day: adventDay(h.ref) }) }}</RouterLink>
+              <template v-else-if="h.kind === 'BONUS' && offerCode(h.ref)">{{ offerName(offerCode(h.ref)) ? t('rewards.offerLine', { name: offerName(offerCode(h.ref)) }) : t('rewards.offerGift') }}</template>
               <template v-else-if="h.kind === 'BONUS'">{{ t('rewards.bonusLine') }}</template>
               <template v-else>{{ t('rewards.redeemLine', { name: rewardName(h.ref) }) }}</template>
             </span>
