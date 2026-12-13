@@ -1,6 +1,6 @@
 # Demo recording script
 
-Target length about 8 minutes (the brief allows 5 to 8); trim scene 5 or 7 if you run long. Everything shown is the real system; the
+Target length about 8 minutes (the brief allows 5 to 8); scene 7 (cache) is optional, and scene 5 can be cut short if you run long. Everything shown is the real system; the
 only helper is `scripts/demo.mjs`, which calls the same gateway API as the front end.
 "Say" lines are suggestions; keep them short and let the screen do the work.
 
@@ -38,14 +38,15 @@ Do this about 15 minutes before, then do one dry run and reset again.
 | 1 | 0:00 | Architecture | |
 | 2 | 0:20 | Registry | Nacos discovery |
 | 3 | 0:45 | Ordering flow in the browser: options, 中文, queue and ready alert, refund | Gateway, cross-service order, compensation |
-| 4 | 3:45 | Gateway security | JWT, hidden internal endpoints |
-| 5 | 4:05 | Load balancing | LoadBalancer + Feign |
-| 6 | 4:30 | Concurrency | Atomic stock |
-| 7 | 5:00 | Cache | Redis |
-| 8 | 5:20 | Flow control | Sentinel flow rule |
-| 9 | 6:00 | Circuit breaker and fallback | Sentinel degrade rule |
-| 10 | 6:50 | Live configuration | Nacos Config |
-| 11 | 7:35 | Wrap-up | |
+| 3b | 3:45 | Assistant and support | 5th service, Feign fan-out, AI fallback |
+| 4 | 4:30 | Gateway security | JWT, hidden internal endpoints |
+| 5 | 4:50 | Load balancing | LoadBalancer + Feign |
+| 6 | 5:10 | Concurrency | Atomic stock |
+| 7 | — | Cache (optional, skip if long) | Redis |
+| 8 | 5:40 | Flow control | Sentinel flow rule |
+| 9 | 6:20 | Circuit breaker and fallback | Sentinel degrade rule |
+| 10 | 7:00 | Live configuration | Nacos Config |
+| 11 | 7:40 | Wrap-up | |
 
 ### 1. Architecture (20 s)
 
@@ -107,6 +108,33 @@ Window B:
     > Say: "Until the barista starts, the customer can cancel and gets money, coupon and stock back.
     > Refund and 'Start preparing' are both conditional updates on status PAID, so if both happen at
     > the same moment exactly one wins. A unit test races them 20 times.
+
+### 3b. Assistant and support (45 s)
+
+Before recording: start service-assistant too (with `DASHSCOPE_API_KEY` for Qwen, or without it for
+basic mode; the header of the chat says which). Nacos shows **5 services**.
+
+Window A (alice, after scene 3):
+
+1. Click **Ask Atlas**, then **Suggest a drink**. The answer comes with cards: the Latte she just ordered
+   ("You ordered it before") with her usual options, plus popular or new items. Click **Choose** on the
+   Latte: the menu opens it with **Large + Oat** already selected. Close the sheet.
+2. Type "My latte was cold, can I talk to staff?" The assistant offers **Contact staff**; the form is
+   pre-filled with her order. **Send to staff**.
+
+Window B (barista):
+
+3. **Support** in the header has a badge. Open the request (it names alice and the order), reply.
+4. Window A: the chat button shows a badge; the Support tab shows the staff reply.
+
+> Say: "The assistant is a fifth service. It reads the menu and the customer's orders over Feign and
+> gives the language model only tools: it can show drink cards and offer the support form, nothing
+> else. Cards always carry the menu's real price. If the model is down, a Sentinel circuit breaker
+> switches to built-in answers, so the chat never breaks."
+
+Optional, in scene 9: with Qwen on, stop the network or set a wrong `base-url` in Nacos
+(`service-assistant.yaml`): the chat says it is in basic mode and service-assistant logs
+`circuit breaker OPEN, model call skipped`.
 
 ### 4. Gateway security (20 s)
 

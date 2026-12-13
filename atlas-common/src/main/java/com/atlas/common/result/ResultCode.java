@@ -29,7 +29,9 @@ public enum ResultCode {
     PICKUP_CODE_WRONG(1009, "Wrong pickup code"),
     OPTION_INVALID(1010, "This option is not available for this drink"),
     ORDER_ALREADY_STARTED(1011, "The barista has already started this order, so it can no longer be refunded"),
-    ORDER_REFUNDED(1012, "The customer cancelled this order and was refunded");
+    ORDER_REFUNDED(1012, "The customer cancelled this order and was refunded"),
+    TICKET_LIMIT(1013, "You already have the maximum number of open support requests"),
+    TICKET_CLOSED(1014, "This support request is closed");
 
     private final int code;
     private final String message;

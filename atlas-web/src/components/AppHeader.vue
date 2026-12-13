@@ -1,19 +1,36 @@
 <script setup>
-import { onMounted } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { session, clearSession, isBarista } from '../session'
-import { refreshUser } from '../api'
+import { api, refreshUser } from '../api'
 import { money } from '../format'
 import LanguageSwitch from './LanguageSwitch.vue'
 
 const router = useRouter()
 const { t } = useI18n()
 
+// Staff: how many support requests wait for an answer (badge on the Support link).
+const openRequests = ref(0)
+let timer = null
+
+async function countRequests() {
+  try {
+    openRequests.value = (await api.inboxCount()).open
+  } catch {
+    // The assistant service may be down; the badge just stays as it was.
+  }
+}
+
 // The balance in the stored session may be old (another tab paid, or the data was reset).
 onMounted(() => {
   refreshUser().catch(() => {})
+  if (isBarista()) {
+    countRequests()
+    timer = setInterval(countRequests, 15000)
+  }
 })
+onUnmounted(() => clearInterval(timer))
 
 function logout() {
   clearSession()
@@ -32,6 +49,9 @@ function logout() {
       <nav class="nav">
         <template v-if="isBarista()">
           <RouterLink to="/barista">{{ t('nav.queue') }}</RouterLink>
+          <RouterLink to="/support">
+            {{ t('nav.support') }}<span v-if="openRequests" class="nav-badge">{{ openRequests }}</span>
+          </RouterLink>
         </template>
         <template v-else>
           <RouterLink to="/menu">{{ t('nav.menu') }}</RouterLink>

@@ -3,9 +3,10 @@
 A mobile coffee-ordering system in the style of Luckin Coffee, built as microservices on
 **Spring Cloud Alibaba**. Customers browse a 25-item menu, customise their drinks (size, temperature,
 sweetness, milk, espresso), order with a coupon, pay from a wallet and get a pickup code, see their place in the queue and get an
-alert when the drink is ready; until the barista starts, they can cancel for a full refund. Baristas work
-through a live queue and hand drinks over against the customer's code. The front end is in English and
-简体中文.
+alert when the drink is ready; until the barista starts, they can cancel for a full refund. An in-app
+assistant suggests drinks from their history, answers questions about orders and opening hours, and
+passes problems to staff as support requests. Baristas work through a live queue, answer support
+requests, and hand drinks over against the customer's code. The front end is in English and 简体中文.
 
 Built as the capstone project for the course *Architecture-Based Software Development*. The goal is
 not CRUD: one order crosses three services, passes twelve business rules, changes state in each of them
@@ -20,6 +21,7 @@ balancing, gateway, flow control, circuit breaking, caching) that can be seen wo
 - [Getting started](#getting-started)
 - [Seed data](#seed-data)
 - [Menu, options and languages](#menu-options-and-languages)
+- [Assistant and support](#assistant-and-support)
 - [API](#api)
 - [Business rules and order lifecycle](#business-rules-and-order-lifecycle)
 - [Testing](#testing)
@@ -36,16 +38,22 @@ flowchart TB
     gw -->|lb://service-user| user["service-user<br/>:8071 (+ :8072)"]
     gw -->|lb://service-menu| menu["service-menu<br/>:8081"]
     gw -->|lb://service-order| order["service-order<br/>:8091 · Sentinel"]
+    gw -->|lb://service-assistant| assistant["service-assistant<br/>:8101 · Sentinel"]
     order -->|"OpenFeign + LoadBalancer"| user
     order -->|"OpenFeign + LoadBalancer"| menu
+    assistant -->|"OpenFeign: catalog"| menu
+    assistant -->|"OpenFeign: history, popular, hours"| order
+    assistant -->|"OpenFeign: names"| user
+    assistant -.->|"HTTPS, optional"| qwen(["Qwen<br/>Alibaba Cloud Model Studio"])
     user --> mysql[("MySQL 8<br/>users · wallets · coupons")]
     menu --> h2m[("H2<br/>menu · options · stock")]
     menu --> redis[("Redis 7<br/>menu cache")]
     order --> h2o[("H2<br/>orders")]
+    assistant --> h2a[("H2<br/>support requests")]
 ```
 
-All services register in **Nacos** (registry). service-order also reads live settings from Nacos
-Config and reports to the **Sentinel Dashboard**. `atlas-common` is a shared library (result envelope,
+All services register in **Nacos** (registry). service-order and service-assistant also read live
+settings from Nacos Config and report to the **Sentinel Dashboard**. `atlas-common` is a shared library (result envelope,
 error codes, JWT, cross-service DTOs), not a service.
 
 | Module | Role | Port | Owns |
@@ -54,6 +62,7 @@ error codes, JWT, cross-service DTOs), not a service.
 | `service-user` | Provider | 8071, 8072 | Login (JWT), users, wallet, coupons |
 | `service-menu` | Provider | 8081 | Menu, options, prices, stock, Redis cache |
 | `service-order` | Orchestrator | 8091 | Order flow, pricing, payment, pickup code, lifecycle, timeout job |
+| `service-assistant` | Consumer | 8101 | Chat assistant (Qwen with a rule-based fallback), suggestions, support requests |
 | `atlas-common` | Library | | `Result`, `ResultCode`, `BizException`, `JwtUtil`, DTOs |
 | `atlas-web` | Front end | 5173 | Customer pages and the barista queue |
 
@@ -94,12 +103,12 @@ sequenceDiagram
 
 | Capability | How | Where to see it |
 |---|---|---|
-| Registry and discovery | Nacos; every service registers under its module name | Nacos console > Service list: 4 services, service-user with 2 instances |
-| Config center, live refresh | Nacos Config `service-order.yaml`: opening hours, the order QPS limit and the prep time per item | Edit and publish in the console: service-order logs `Store hours changed from Nacos Config`, `Sentinel rules reloaded`, `Prep time changed from Nacos Config`; the customer's wait estimate follows; no restart |
+| Registry and discovery | Nacos; every service registers under its module name | Nacos console > Service list: 5 services, service-user with 2 instances |
+| Config center, live refresh | Nacos Config `service-order.yaml`: opening hours, the order QPS limit and the prep time per item. `service-assistant.yaml`: model on/off, model name, chat limit | Edit and publish in the console: service-order logs `Store hours changed from Nacos Config`, `Sentinel rules reloaded`, `Prep time changed from Nacos Config`; the customer's wait estimate follows. Switching the model off makes the chat answer with rules at once; no restart |
 | Load balancing | Spring Cloud LoadBalancer (round robin) behind OpenFeign and the gateway's `lb://` routes | `GET /api/order/lb/port`: the service-user port alternates 8071 / 8072 |
 | API gateway | Spring Cloud Gateway: public routes only, JWT check, strips client-sent identity headers, CORS | No token: HTTP 401; internal endpoints such as `/api/menu/stock/deduct`: 404 |
-| Flow control | Sentinel flow rule on `placeOrder` (5 QPS by default) | A burst of orders: "The store is busy" (code 429); dashboard shows blocked QPS |
-| Circuit breaking and fallback | Sentinel degrade rules on the menu-price and user-lookup Feign calls (error ratio > 50 % of at least 3 calls in 10 s, open 10 s); Feign fallback factories | Stop service-menu: 3 × "unavailable", then "(circuit open)" without calling it; recovers after restart |
+| Flow control | Sentinel flow rules on `placeOrder` (5 QPS) and on chat messages, `assistantChat` (5 QPS: the model costs money per call) | A burst of orders: "The store is busy" (code 429); dashboard shows blocked QPS |
+| Circuit breaking and fallback | Sentinel degrade rules on the menu-price and user-lookup Feign calls (error ratio > 50 % of at least 3 calls in 10 s, open 10 s); Feign fallback factories. A degrade rule on the language-model call, `assistantLlm` (open 30 s), with the rule-based assistant as fallback | Stop service-menu: 3 × "unavailable", then "(circuit open)" without calling it; recovers after restart. Model unreachable: the chat answers with rules ("basic answers"), then logs `circuit breaker OPEN, model call skipped` |
 | Caching | Spring Cache on Redis for the menu (`menu::drinks`, `menu::<id>`, TTL 10 min), cleared on every stock change; a cache read error counts as a miss, so the menu works without Redis | First read logs `Cache miss: loading drink 1`, the next one does not; `redis-cli ttl menu::1` |
 | Compensation | Reverse-order undo of stock and coupon, guarded by a conditional status update so nothing is restored twice | Cancel the same order 5 times in parallel: stock restored once |
 
@@ -120,6 +129,7 @@ sequenceDiagram
 | Cache | Redis + Spring Cache | 7 |
 | Auth | JWT (jjwt), BCrypt passwords | 0.12.6 |
 | Front end | Vue, Vue Router, vue-i18n, Axios, Vite | 3.5, 4.6, 11, 1.x, 7 |
+| Assistant model (optional) | Qwen on Alibaba Cloud Model Studio, OpenAI-compatible API, called with the JDK HTTP client | `qwen-plus` |
 
 The Spring versions are fixed by the course.
 
@@ -133,7 +143,7 @@ The Spring versions are fixed by the course.
 ```bash
 docker compose up -d
 docker compose ps        # wait until mysql, redis and nacos are "healthy" (Nacos takes about a minute)
-nacos/publish.sh         # once: publishes nacos/service-order.yaml to Nacos Config
+nacos/publish.sh         # once: publishes nacos/*.yaml (service-order, service-assistant) to Nacos Config
 ```
 
 The MySQL schema and seed data in `db/init` are loaded when the volume is first created.
@@ -151,7 +161,16 @@ mvn clean install
 java -jar service-user/target/service-user-1.0-SNAPSHOT.jar
 java -jar service-menu/target/service-menu-1.0-SNAPSHOT.jar
 java -jar service-order/target/service-order-1.0-SNAPSHOT.jar
+java -jar service-assistant/target/service-assistant-1.0-SNAPSHOT.jar
 java -jar api-gateway/target/api-gateway-1.0-SNAPSHOT.jar
+```
+
+**Assistant with Qwen (optional).** Without an API key the assistant answers with its built-in rules.
+To use the language model, create an API key in Alibaba Cloud Model Studio (DashScope) and start
+service-assistant with it in the environment; it never goes into a file or Nacos:
+
+```bash
+DASHSCOPE_API_KEY=sk-... java -jar service-assistant/target/service-assistant-1.0-SNAPSHOT.jar
 ```
 
 Optional second service-user instance for the load-balancing demo:
@@ -188,6 +207,7 @@ development-only key, so the project runs out of the box; set a real secret anyw
 | 8071, 8072 | service-user (two instances) |
 | 8081 | service-menu |
 | 8091 | service-order |
+| 8101 | service-assistant |
 | 3307 | MySQL (root / root, database `atlas_user`) |
 | 6379 | Redis |
 | 8848 (+ 9848, 9849 gRPC) | Nacos, console http://localhost:8848/nacos (auth disabled) |
@@ -250,6 +270,34 @@ request and Redis keeps one copy of the menu. Server error messages are English;
 shows a translation per business code. Order lines store a snapshot of both names and the chosen options
 with their prices, so an old order still reads correctly after the menu changes.
 
+## Assistant and support
+
+A chat button on every customer page opens the **Atlas assistant**: drink suggestions, "where is my
+order?", opening hours, refund questions, and a **Support** tab for requests that staff answer.
+
+- **Grounded in live data.** For each message service-assistant loads the menu (service-menu), the
+  customer's latest orders, this week's popular items and the opening hours (service-order) over Feign.
+  The language model gets these only through tools (`get_menu`, `get_recommendations`, `get_my_orders`,
+  `get_store_info`) and can do two things: show up to 3 drink cards (`show_items`) and offer the support
+  form (`offer_support`). It cannot order, pay or refund.
+- **Cards are always real.** A card is built from service-menu's data, never from the model's text: an
+  unknown or sold-out item gets no card, and the price on the card is the menu's even if the model says
+  otherwise. "Choose" opens the item with the suggested options already selected.
+- **Suggestions you can explain.** 3 × times you ordered it (up to 5) + a bonus for this week's most
+  ordered items (2.5 / 2 / 1.5 / 1) + 2 for a best seller + 1.5 for a new item; at most two picks
+  repeat your history, and a repeat pre-selects your usual options.
+- **Always answers.** Without an API key, with the model switched off in Nacos, or when the model call
+  fails, a rule-based assistant answers from the same data (keywords in English and Chinese). A
+  Sentinel circuit breaker on the model call skips it for 30 s after repeated failures, so the chat
+  stays fast; the chat says it is in basic mode.
+- **Support requests** are stored by service-assistant (H2): OPEN (waiting for staff) → ANSWERED
+  (waiting for the customer) → OPEN … → CLOSED, each change one conditional update. A request can refer
+  to one of the customer's own orders (checked with service-order); at most 3 open requests per
+  customer. Staff see a Support page with a badge for waiting requests; the customer sees the reply in
+  the chat's Support tab, with a badge on the chat button.
+- **Privacy.** With Qwen switched on, the customer's message, their recent orders (items, status, time,
+  no pickup codes) and the menu are sent to Alibaba Cloud. Nothing else leaves the system.
+
 ## API
 
 Everything goes through the gateway at `http://localhost:9000/api`. Only login is public; every other
@@ -273,10 +321,19 @@ call needs `Authorization: Bearer <token>`. The gateway turns the token into `X-
 | GET | `/order/queue` | barista | Paid, preparing and ready orders, without pickup codes |
 | POST | `/order/prepare/{orderNo}`, `/order/ready/{orderNo}` | barista | Move an order forward |
 | POST | `/order/pickup/{orderNo}/{code}` | barista | Hand over; needs the customer's code |
+| POST | `/assistant/chat` | any | `{message, history?, lang}` → `{reply, mode: AI or RULES, degraded, suggestions, actions}` |
+| GET | `/assistant/info` | any | Whether the language model is in use, and which |
+| POST | `/assistant/tickets` | customer | Open a support request `{subject?, message, orderNo?}`; the order must be the customer's |
+| GET | `/assistant/tickets/my` | customer | Own requests with their messages |
+| POST | `/assistant/tickets/{no}/messages`, `/{no}/read` | customer | Write back; mark the staff reply as read |
+| POST | `/assistant/tickets/{no}/close` | owner, barista | Close a request |
+| GET | `/assistant/tickets/inbox`, `/inbox/count` | barista | Requests to answer, waiting ones first; how many wait |
+| POST | `/assistant/tickets/{no}/reply` | barista | Answer a request |
 | GET | `/order/lb/port`, `/user/port`, `/order/port` | any | Load-balancing demo: which instance answered |
 
-Internal endpoints (wallet deduct/restore, coupon validate/use/restore, menu prices and stock) are
-called only by service-order over Feign. The gateway has no route for them, so from outside they are 404.
+Internal endpoints (wallet deduct/restore, coupon validate/use/restore, menu prices, stock and
+`/menu/catalog`, and service-order's `/internal/...` reads for the assistant) are called only by other
+services over Feign. The gateway has no route for them, so from outside they are 404.
 
 **Responses** always use one envelope: `{"code": 200, "message": "success", "data": ...}`. Business
 errors come back as HTTP 200 with their own code; the gateway's 401 and Sentinel's URL-level 429 are
@@ -299,6 +356,8 @@ real HTTP statuses.
 | 1010 | Option not offered for this item |
 | 1011 | Too late to refund: the barista has started the order |
 | 1012 | The customer cancelled this order and was refunded (barista side) |
+| 1013 | Too many open support requests (3 per customer) |
+| 1014 | The support request is closed |
 
 ## Business rules and order lifecycle
 
@@ -345,7 +404,7 @@ The front end notices by polling (every 4 s while an order is at the bar).
 
 ## Testing
 
-**Unit tests, no infrastructure needed** (20 tests):
+**Unit tests, no infrastructure needed** (42 tests):
 
 - `StockConcurrencyTest` fires 20 parallel deductions at the 3 remaining Lattes and checks that exactly
   3 succeed and stock ends at 0. It also covers multi-cup orders, options sharing one stock, an order
@@ -356,9 +415,14 @@ The front end notices by polling (every 4 s while an order is at the bar).
   coupon and stock exactly once, that it is refused once the barista has started (1011), that a refund
   racing "Start preparing" lets exactly one of them win (20 rounds), that staff never receive pickup
   codes, and the queue position and wait estimate.
+- service-assistant (22 tests): `RecommenderTest` (scores, reasons, usual options, nothing unorderable),
+  `RuleAssistantTest` (intents in English and Chinese), `LlmAssistantTest` (a scripted fake model drives
+  the tool loop: cards only for real items at the menu's price, the support offer, the round limit, and
+  the fallback to rules when the model fails), `TicketServiceTest` (the full request conversation, the
+  3-request limit, only own orders, other customers' requests look missing).
 
 ```bash
-mvn -pl service-menu,service-order -am test
+mvn -pl service-menu,service-order,service-assistant -am test
 ```
 
 **End-to-end, against the running system:** `scripts/demo.mjs` (Node, no dependencies) drives the
@@ -385,6 +449,11 @@ to expect.
 
 ## Design decisions and known limitations
 
+- **The assistant talks to the model over plain HTTP.** Spring AI needs a newer Spring Boot than the
+  course's 3.0.2, so service-assistant calls the OpenAI-compatible chat-completions API with the JDK's
+  HTTP client. Any compatible provider works by changing `base-url` and `model`.
+- **The chat keeps no server state.** The front end sends the last turns with each message, so any
+  service-assistant instance can answer; the conversation lives in the browser tab.
 - **No distributed transaction manager.** An order touches three databases. service-order undoes
   completed steps in reverse order when a later one fails, and every restore is guarded so it runs at most
   once. A crash between a deduction and its compensation can still leave stock or a coupon out of step.
@@ -429,11 +498,12 @@ atlas-cloud/
 ├── pom.xml                  parent: module list and all versions
 ├── docker-compose.yml       MySQL, Redis, Nacos, Sentinel Dashboard
 ├── db/init/                 MySQL schema and seed data for service-user
-├── nacos/                   service-order.yaml (Nacos Config) and publish.sh
+├── nacos/                   service-order.yaml, service-assistant.yaml (Nacos Config) and publish.sh
 ├── atlas-common/            shared library: Result, ResultCode, BizException, JwtUtil, DTOs
 ├── service-user/            login, users, wallet, coupons (MySQL)
 ├── service-menu/            menu, options, prices, stock, Redis cache (H2)
 ├── service-order/           order flow, Feign clients + fallbacks, Sentinel rules, lifecycle, timeout job (H2)
+├── service-assistant/       chat assistant (Qwen + rules), recommender, support requests (H2)
 ├── api-gateway/             routes, JWT filter, CORS
 ├── atlas-web/               Vue 3 front end, English and 简体中文
 ├── scripts/demo.mjs         end-to-end demo and test driver

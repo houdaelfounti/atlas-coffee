@@ -1,0 +1,84 @@
+server:
+  port: 8101
+
+spring:
+  application:
+    name: service-assistant
+  config:
+    # Nacos Config: service-assistant.yaml (group DEFAULT_GROUP) overrides the atlas.assistant.* defaults
+    # below without a restart. Published from nacos/service-assistant.yaml by nacos/publish.sh.
+    # The API key is never stored there: it comes from the DASHSCOPE_API_KEY environment variable.
+    import: optional:nacos:service-assistant.yaml
+  datasource:
+    driver-class-name: org.h2.Driver
+    url: jdbc:h2:mem:atlas_assistant;MODE=MySQL;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE
+    username: sa
+    password:
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:schema.sql
+      encoding: UTF-8
+  cloud:
+    nacos:
+      discovery:
+        server-addr: localhost:8848
+        # 127.0.0.1 keeps service-to-service calls away from a macOS system proxy (see service-order).
+        ip: ${NACOS_DISCOVERY_IP:127.0.0.1}
+      config:
+        server-addr: localhost:8848
+    loadbalancer:
+      cache:
+        ttl: 5s
+    sentinel:
+      transport:
+        dashboard: localhost:8858
+        client-ip: ${SENTINEL_CLIENT_IP:}
+      eager: true
+    openfeign:
+      client:
+        config:
+          default:
+            connect-timeout: 2000
+            read-timeout: 5000
+
+feign:
+  sentinel:
+    enabled: true
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      id-type: auto
+
+atlas:
+  assistant:
+    llm:
+      # Off, or no API key: the rule-based assistant answers.
+      enabled: true
+      provider: Qwen
+      # Alibaba Cloud Model Studio (DashScope), OpenAI-compatible API.
+      base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
+      model: qwen-plus
+      api-key: ${DASHSCOPE_API_KEY:}
+      timeout-seconds: 20
+      # Most tool calls the model may chain before it has to answer.
+      max-tool-rounds: 4
+      temperature: 0.3
+    # Sentinel flow rule "assistantChat": chat messages per second for this instance.
+    chat-qps: 5
+    # Sentinel circuit breaker "assistantLlm" on the model call: when more than error-ratio of at least
+    # min-requests calls fail within stat-window-seconds, skip the model for open-seconds (rules answer).
+    # It counts model calls, not chat messages: one AI answer with tools makes 2 or 3 calls, so recent
+    # successes weigh more; a short window keeps the demo predictable.
+    breaker:
+      error-ratio: 0.5
+      min-requests: 3
+      stat-window-seconds: 10
+      open-seconds: 30
+    # Support: open requests one customer may have at a time.
+    max-open-tickets: 3
+    # How many past orders the suggestions look at.
+    history-orders: 20

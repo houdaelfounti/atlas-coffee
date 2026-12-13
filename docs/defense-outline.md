@@ -15,19 +15,23 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
 - Luckin-style ordering: browse a 25-item menu, customise drinks (size, temperature, sweetness, milk,
   espresso), order with a coupon, pay from a wallet, follow the queue, cancel for a refund until the
   barista starts, pick up with a code. English and 简体中文.
-- Two roles: customer and barista.
+- Two roles: customer and barista (who also answers support requests).
+- An in-app assistant (Qwen, with a rule-based fallback) for suggestions, order questions and support.
 - The brief asked for more than CRUD: one request crosses services, checks rules, changes state and
   returns an aggregated object. Here that is `POST /order/place`.
-- By the numbers: 4 services + gateway + Vue front end, 12 business rules, 19 acceptance tests,
-  7 governance capabilities, 20 unit tests, about 4,300 lines of Java and 2,500 of Vue, JavaScript and CSS.
+- By the numbers: 5 services + gateway + Vue front end, 12 business rules, 19 acceptance tests,
+  7 governance capabilities, 42 unit tests, about 7,000 lines of Java (tests included) and 3,300 of Vue,
+  JavaScript and CSS.
 
 ### 3. Architecture and service split
 
-- Diagram: front end → gateway → user / menu / order; Nacos, Sentinel, Redis, MySQL, H2.
+- Diagram: front end → gateway → user / menu / order / assistant; Nacos, Sentinel, Redis, MySQL, H2, Qwen.
 - Split by business capability and data ownership:
   - service-user owns accounts, wallets and coupons.
   - service-menu owns drinks, prices and stock.
   - service-order orchestrates and owns orders.
+  - service-assistant owns support requests and the chat; it reads the others only through
+    shared contracts (menu catalog, order history, popular items, hours) over Feign.
 - Rules: no code dependencies between services, each owns its tables, only DTOs cross boundaries,
   calls by service name.
 
@@ -84,6 +88,8 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
   Demo: service-menu stopped → 3 failures, then "circuit open" without calling it; recovers after restart.
 - Fallback factories turn every failure into a clear 503 message.
 - Never on compensation calls: a restore must always be attempted.
+- The assistant: a flow rule on chat messages (the model costs money per call) and a circuit breaker
+  on the model call. Fallback = the rule-based assistant, so the chat answers even with the model down.
 - Sentinel Dashboard shows passed and blocked QPS.
 
 ### 10. Caching
@@ -186,6 +192,24 @@ per language. The response is a little larger; with many languages, per-language
 A cafe runs out of a product (croissants, a cold-brew batch), not of "Large". The deduction sums all lines
 of the same item and updates each item once, in id order, so concurrent orders lock rows in the same order.
 Ingredient stock (oat milk, syrups) would be a separate table.
+
+**What if the language model makes something up?**
+It never talks to a database. It asks for facts through read-only tools, and the only things it can
+"do" are show drink cards and offer the support form. Cards are built from service-menu's data, so an
+item that does not exist or is sold out gets no card, and the price shown is the menu's. A unit test
+feeds a fake model that invents an item and a wrong price and checks neither reaches the customer.
+
+**Why can't the assistant place or refund orders?**
+Those move money and stock and need the customer's explicit action. The assistant explains how and
+links to the right page; the order service's rules stay the single gate.
+
+**What leaves the system when Qwen is on?**
+The message, the menu and the customer's recent orders (items, status, time; no pickup codes, no
+names, no payment data), sent to Alibaba Cloud. Without a key nothing leaves: rules answer.
+
+**Why not Spring AI?**
+It needs a newer Spring Boot than the course's 3.0.2. The OpenAI-compatible chat API is a single HTTP
+call, so the JDK HTTP client is enough, and any compatible provider works by changing two settings.
 
 **Can the barista cheat the pickup code?**
 No. Staff answers (queue, order detail, every barista action) never contain it: the code goes only to

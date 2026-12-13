@@ -12,13 +12,24 @@ const props = defineProps({
   drink: { type: Object, required: true },
   groups: { type: Object, required: true },
   maxQuantity: { type: Number, default: 10 },
+  // Choices to start from (e.g. the customer's usual, suggested by the assistant); invalid ones are ignored.
+  initial: { type: Object, default: null },
 })
 const emit = defineEmits(['add', 'close'])
 const { t } = useI18n()
 
 const titleId = useId()
 const dialog = ref(null)
-const selection = reactive(defaultSelection(props.drink))
+function startSelection() {
+  const selection = defaultSelection(props.drink)
+  for (const o of props.drink.options) {
+    const code = props.initial?.[o.group]
+    if (code && o.values.includes(code)) selection[o.group] = code
+  }
+  return selection
+}
+
+const selection = reactive(startSelection())
 const quantity = ref(1)
 
 const chosen = computed(() => chosenOptions(props.drink, selection, props.groups))

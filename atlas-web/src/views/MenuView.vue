@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import { errorMessage, loc, locOther } from '../i18n'
@@ -17,6 +17,7 @@ const MAX_PER_ORDER = 20
 const PAY_MINUTES = 10
 
 const router = useRouter()
+const route = useRoute()
 const { t } = useI18n()
 
 const loading = ref(true)
@@ -27,6 +28,7 @@ const coupons = ref([])
 const couponId = ref(null)
 const placing = ref(false)
 const sheetDrink = ref(null)
+const sheetInitial = ref(null)
 const activeCategory = ref('')
 const cartPanel = ref(null)
 
@@ -50,9 +52,34 @@ async function load() {
   }
   await nextTick()
   observeSections()
+  openFromQuery()
 }
 
 onMounted(load)
+
+/**
+ * /menu?drink=3&opts=SIZE:L,MILK:OAT (from an assistant card): open that item's options, pre-selected.
+ * The query is removed again so a reload does not reopen it.
+ */
+function openFromQuery() {
+  const id = Number(route.query.drink)
+  if (!id || loading.value) return
+  const initial = {}
+  for (const pair of String(route.query.opts || '').split(',')) {
+    const [group, code] = pair.split(':')
+    if (group && code) initial[group] = code
+  }
+  router.replace({ query: {} })
+  const drink = menu.value.drinks.find((d) => d.id === id)
+  if (!drink || !available(drink)) {
+    if (drink) toast(t('chat.notAvailable', { name: loc(drink.name) }), 'warn')
+    return
+  }
+  sheetInitial.value = initial
+  choose(drink)
+}
+
+watch(() => route.query.drink, openFromQuery)
 
 const groups = computed(() => indexGroups(menu.value.optionGroups))
 
@@ -157,7 +184,12 @@ function choose(drink) {
 }
 
 function addFromSheet(payload) {
-  if (add(sheetDrink.value, payload)) sheetDrink.value = null
+  if (add(sheetDrink.value, payload)) closeSheet()
+}
+
+function closeSheet() {
+  sheetDrink.value = null
+  sheetInitial.value = null
 }
 
 function more(line) {
@@ -344,8 +376,9 @@ function showCart() {
       :drink="sheetDrink"
       :groups="groups"
       :max-quantity="MAX_PER_ITEM"
+      :initial="sheetInitial"
       @add="addFromSheet"
-      @close="sheetDrink = null"
+      @close="closeSheet"
     />
   </div>
 </template>

@@ -1,0 +1,13 @@
+# Nacos Config for service-assistant (dataId service-assistant.yaml, group DEFAULT_GROUP).
+# Publish with nacos/publish.sh, then edit it live in the Nacos console. service-assistant applies a change
+# to the next chat message, without a restart, and logs "Sentinel rules reloaded ..." when the limits change.
+# Values here override service-assistant's application.yml; command-line arguments override both.
+# Never put the API key here (this file is in git): it comes from the DASHSCOPE_API_KEY environment variable.
+atlas:
+  assistant:
+    llm:
+      # false: the rule-based assistant answers every message (no model calls, no cost).
+      enabled: true
+      model: qwen-plus
+    # Chat messages per second before "The assistant is busy" (Sentinel flow rule "assistantChat").
+    chat-qps: 5

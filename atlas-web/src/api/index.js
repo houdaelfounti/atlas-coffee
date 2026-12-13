@@ -18,6 +18,19 @@ export const api = {
   cancel: (orderNo) => http.post(`/order/cancel/${orderNo}`),
   refund: (orderNo) => http.post(`/order/refund/${orderNo}`),
 
+  // Assistant (service-assistant). A chat answer may take a few model round trips: longer timeout.
+  assistantInfo: () => http.get('/assistant/info'),
+  chat: (message, history, lang) => http.post('/assistant/chat', { message, history, lang }, { timeout: 60000 }),
+  myTickets: () => http.get('/assistant/tickets/my'),
+  openTicket: ({ subject, message, orderNo }) => http.post('/assistant/tickets', { subject, message, orderNo }),
+  ticketMessage: (ticketNo, message) => http.post(`/assistant/tickets/${ticketNo}/messages`, { message }),
+  ticketRead: (ticketNo) => http.post(`/assistant/tickets/${ticketNo}/read`),
+  closeTicket: (ticketNo) => http.post(`/assistant/tickets/${ticketNo}/close`),
+  // Staff side of support (role BARISTA)
+  inbox: (status) => http.get('/assistant/tickets/inbox', { params: { status } }),
+  inboxCount: () => http.get('/assistant/tickets/inbox/count'),
+  staffReply: (ticketNo, message) => http.post(`/assistant/tickets/${ticketNo}/reply`, { message }),
+
   // Barista only (the order service answers 403 for anyone else)
   queue: () => http.get('/order/queue'),
   prepare: (orderNo) => http.post(`/order/prepare/${orderNo}`),
