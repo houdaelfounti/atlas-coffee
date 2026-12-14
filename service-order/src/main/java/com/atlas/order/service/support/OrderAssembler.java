@@ -106,7 +106,7 @@ public class OrderAssembler {
                 o.getDiscountAmount(), o.getPayAmount(),
                 o.getCouponId(), o.getPickupCode(), o.getCreateTime(), o.getPayTime(), payDeadline(o),
                 o.getPrepareTime(), o.getReadyTime(), o.getPickupTime(), o.getRefundTime(), o.getBeansEarned(), o.getBeanBoost(),
-                readOffers(o.getOffers()), giftVO(o), progress, itemVOs);
+                readOffers(o.getOffers()), giftVO(o), o.getFlashDrop() != null, progress, itemVOs);
     }
 
     // ---------------------------------------------------------------- offers (JSON snapshots on the order)
@@ -173,6 +173,6 @@ public class OrderAssembler {
         if (!OrderStatus.CREATED.name().equals(o.getStatus()) || o.getCreateTime() == null) {
             return null;
         }
-        return o.getCreateTime().plusMinutes(orderProperties.getTimeoutMinutes());
+        return o.getCreateTime().plusMinutes(orderProperties.payMinutes(o.getFlashDrop() != null));
     }
 }

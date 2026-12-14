@@ -2,7 +2,10 @@ package com.atlas.order.service.impl;
 
 import com.alibaba.csp.sentinel.annotation.SentinelResource;
 import com.alibaba.csp.sentinel.slots.block.BlockException;
+import com.atlas.common.dto.AppliedOfferDTO;
 import com.atlas.common.dto.CouponDTO;
+import com.atlas.common.dto.FlashClaimDTO;
+import com.atlas.common.dto.LocalizedText;
 import com.atlas.common.dto.OfferQuoteDTO;
 import com.atlas.common.dto.OrderItemRequest;
 import com.atlas.common.dto.PricedItem;
@@ -11,6 +14,7 @@ import com.atlas.common.enums.OrderStatus;
 import com.atlas.common.exception.BizException;
 import com.atlas.common.result.ResultCode;
 import com.atlas.order.client.CouponClient;
+import com.atlas.order.client.FlashClient;
 import com.atlas.order.client.MenuClient;
 import com.atlas.order.client.Remote;
 import com.atlas.order.client.UserClient;
@@ -22,6 +26,7 @@ import com.atlas.order.entity.OrderItem;
 import com.atlas.order.mapper.OrderItemMapper;
 import com.atlas.order.mapper.OrderMapper;
 import com.atlas.order.service.OrderService;
+import com.atlas.order.service.support.FlashReleaser;
 import com.atlas.order.service.support.OfferPricing;
 import com.atlas.order.service.support.OrderAssembler;
 import com.atlas.order.service.support.StoreClock;
@@ -54,6 +59,9 @@ public class OrderServiceImpl implements OrderService {
 
     private static final String SERVICE_USER = "service-user";
     private static final String SERVICE_MENU = "service-menu";
+    private static final String SERVICE_FLASH = "service-flash";
+    private static final String FLASH_CODE = "FLASH";
+    private static final LocalizedText FLASH_NAME = new LocalizedText("Flash Drop", "限时秒杀");
     private static final String ROLE_BARISTA = "BARISTA";
     private static final String USER_FROZEN = "FROZEN";
     private static final String GIFT_PENDING = "PENDING";
@@ -68,6 +76,8 @@ public class OrderServiceImpl implements OrderService {
     private final TransactionTemplate transactionTemplate;
     private final OrderAssembler assembler;
     private final OfferPricing offerPricing;
+    private final FlashClient flashClient;
+    private final FlashReleaser flashReleaser;
 
     /**
      * Core flow (CLAUDE.md 8.3). Checks run first and change nothing; side effects come last
@@ -150,6 +160,80 @@ public class OrderServiceImpl implements OrderService {
                     offers == null);
         } catch (RuntimeException e) {
             compensate(lines, couponUsed ? couponId : null, e);
+            throw e;
+        }
+    }
+
+    /**
+     * BR-33. The crowd never gets here: service-flash already decided in Redis who won a cup, so only winners
+     * place flash orders. Order of steps: the store must be open (changes nothing); the held cup becomes this
+     * order's in service-flash, once; then the usual checks and side effects (account, menu price, stock, insert).
+     * If anything fails after the cup was taken, the stock and the cup go back (compensation, as in place()).
+     * The flash discount is recorded like an offer (menu price - drop price), so the receipt explains the price;
+     * no coupon or other offer applies to the cup.
+     */
+    @Override
+    public PlaceOrderVO placeFlash(Long userId, String instance) {
+        storeClock.requireOpen();
+        String orderNo = IdWorker.getIdStr();
+        FlashClaimDTO claim;
+        try {
+            claim = Remote.call(SERVICE_FLASH, () -> flashClient.use(instance, userId, orderNo));
+        } catch (BizException e) {
+            if (e.getCode() == ResultCode.SERVICE_UNAVAILABLE.getCode()) {
+                // The answer may have been lost after service-flash took the cup: give it back (harmless if not).
+                flashReleaser.giveBack(instance, userId, orderNo);
+            }
+            throw e;
+        }
+        OrderItemRequest cup = new OrderItemRequest();
+        cup.setDrinkId(claim.getDrinkId());
+        cup.setQuantity(1);
+        cup.setOptions(normalizeOptions(claim.getOptions()));
+        List<OrderItemRequest> lines = List.of(cup);
+
+        boolean stockTaken = false;
+        try {
+            UserInfoDTO user = Remote.call(SERVICE_USER, () -> userClient.getById(userId));
+            if (USER_FROZEN.equals(user.getStatus())) {
+                throw new BizException(ResultCode.USER_FROZEN);
+            }
+            List<PricedItem> items = Remote.call(SERVICE_MENU, () -> menuClient.prices(lines));
+            BigDecimal menuPrice = items.stream()
+                    .map(PricedItem::getLineTotal)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add)
+                    .setScale(2, RoundingMode.HALF_UP);
+            BigDecimal pay = claim.getPrice().min(menuPrice).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal flashDiscount = menuPrice.subtract(pay);
+
+            Remote.call(SERVICE_MENU, () -> menuClient.deductStock(lines));
+            stockTaken = true;
+
+            Order order = newOrder(userId, null, menuPrice, BigDecimal.ZERO.setScale(2), pay);
+            order.setOrderNo(orderNo);
+            order.setOfferDiscount(flashDiscount);
+            order.setOffers(assembler.writeOffers(List.of(new AppliedOfferDTO(FLASH_CODE, FLASH_NAME, 1, flashDiscount))));
+            order.setFlashDrop(instance);
+            List<OrderItem> orderItems = items.stream().map(assembler::newItem).toList();
+            transactionTemplate.executeWithoutResult(tx -> {
+                orderMapper.insert(order);
+                orderItems.forEach(item -> {
+                    item.setOrderId(order.getId());
+                    orderItemMapper.insert(item);
+                });
+            });
+            log.info("Order {} CREATED for user {}: flash drop {}, menu {} - flash {} = pay {} (within {} min)",
+                    orderNo, userId, instance, menuPrice, flashDiscount, pay, orderProperties.payMinutes(true));
+            return new PlaceOrderVO(assembler.toVO(order, orderItems),
+                    new PlaceOrderVO.UserSummary(user.getId(), user.getUsername(), user.getWalletBalance()),
+                    null, false);
+        } catch (RuntimeException e) {
+            if (stockTaken) {
+                compensate(lines, null, e);
+            }
+            if (!flashReleaser.giveBack(instance, userId, orderNo)) {
+                log.error("COMPENSATION FAILED: flash cup of failed order {} (drop {}) not returned", orderNo, instance);
+            }
             throw e;
         }
     }

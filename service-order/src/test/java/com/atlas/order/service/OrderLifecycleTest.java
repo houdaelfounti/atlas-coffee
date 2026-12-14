@@ -3,6 +3,7 @@ package com.atlas.order.service;
 import com.atlas.common.dto.AppliedOfferDTO;
 import com.atlas.common.dto.BeansEarnedDTO;
 import com.atlas.common.dto.CouponDTO;
+import com.atlas.common.dto.FlashClaimDTO;
 import com.atlas.common.dto.GrantDTO;
 import com.atlas.common.dto.LocalizedText;
 import com.atlas.common.dto.OfferGiftDTO;
@@ -15,6 +16,7 @@ import com.atlas.common.exception.BizException;
 import com.atlas.common.result.Result;
 import com.atlas.common.result.ResultCode;
 import com.atlas.order.client.CouponClient;
+import com.atlas.order.client.FlashClient;
 import com.atlas.order.client.MenuClient;
 import com.atlas.order.client.PromoClient;
 import com.atlas.order.client.RewardsClient;
@@ -24,6 +26,7 @@ import com.atlas.order.entity.Order;
 import com.atlas.order.entity.OrderItem;
 import com.atlas.order.mapper.OrderItemMapper;
 import com.atlas.order.mapper.OrderMapper;
+import com.atlas.order.service.support.FlashReleaser;
 import com.atlas.order.service.support.OrderAssembler;
 import com.atlas.order.service.support.RewardsCreditor;
 import com.atlas.order.vo.OrderProgressVO;
@@ -98,6 +101,10 @@ class OrderLifecycleTest {
     private RewardsClient rewardsClient;
     @MockBean
     private PromoClient promoClient;
+    @MockBean
+    private FlashClient flashClient;
+    @Autowired
+    private FlashReleaser flashReleaser;
     @Autowired
     private RewardsCreditor rewardsCreditor;
     @Autowired
@@ -435,6 +442,120 @@ class OrderLifecycleTest {
         rewardsCreditor.retryPending();
         assertThat(orderMapper.selectById(member.getId()).getGiftState()).isEqualTo("GIVEN");
         verify(rewardsClient, times(1)).grant(argThat(r -> r != null && r.getUserId().equals(stranger.getUserId())));
+    }
+
+    // ---------------------------------------------------------------- flash drops (BR-33, BR-34)
+
+    private static final String RUN = "coconut:20261214:1500";
+
+    @Test
+    void aWonFlashCupBecomesAnOrderAtTheDropPrice() {
+        long user = customer();
+        pricesAre(coconutLatte());
+        when(flashClient.use(eq(RUN), eq(user), anyString())).thenReturn(Result.ok(coconutClaim()));
+
+        OrderVO order = orders.placeFlash(user, RUN).order();
+
+        assertThat(order.status()).isEqualTo(CREATED.name());
+        assertThat(order.flash()).isTrue();
+        // The menu prices the cup; the difference to the drop price is on the receipt like an offer.
+        assertThat(order.totalAmount()).isEqualByComparingTo("29.00");
+        assertThat(order.offerDiscount()).isEqualByComparingTo("19.10");
+        assertThat(order.payAmount()).isEqualByComparingTo("9.90");
+        assertThat(order.offers()).extracting(AppliedOfferDTO::getCode).containsExactly("FLASH");
+        // Five minutes to pay instead of ten.
+        assertThat(order.payDeadline()).isEqualTo(order.createTime().plusMinutes(5));
+        // The cup was claimed for exactly this order, and one cup left the menu's stock.
+        verify(flashClient).use(RUN, user, order.orderNo());
+        verify(menuClient).deductStock(argThat(lines -> lines.size() == 1
+                && lines.get(0).getDrinkId() == 9L && lines.get(0).getQuantity() == 1));
+        verify(promoClient, never()).quoteOffers(anyList());
+        verify(flashClient, never()).release(anyString(), anyLong(), anyString());
+    }
+
+    @Test
+    void withoutAWonCupNoFlashOrderIsPlaced() {
+        long user = customer();
+        when(flashClient.use(eq(RUN), eq(user), anyString())).thenReturn(Result.fail(ResultCode.FLASH_NO_CLAIM));
+
+        assertThatThrownBy(() -> orders.placeFlash(user, RUN))
+                .isInstanceOf(BizException.class)
+                .extracting("code").isEqualTo(ResultCode.FLASH_NO_CLAIM.getCode());
+        verify(menuClient, never()).deductStock(anyList());
+        verify(flashClient, never()).release(anyString(), anyLong(), anyString());
+    }
+
+    @Test
+    void aFrozenAccountGetsNoFlashOrderAndTheCupGoesBack() {
+        long user = 5000L + SEQ.incrementAndGet();
+        when(userClient.getById(user)).thenReturn(Result.ok(
+                new UserInfoDTO(user, "frozen" + user, "CUSTOMER", "FROZEN", BigDecimal.ZERO, null)));
+        when(flashClient.use(eq(RUN), eq(user), anyString())).thenReturn(Result.ok(coconutClaim()));
+        when(flashClient.release(eq(RUN), eq(user), anyString())).thenReturn(Result.ok(true));
+
+        assertThatThrownBy(() -> orders.placeFlash(user, RUN))
+                .isInstanceOf(BizException.class)
+                .extracting("code").isEqualTo(ResultCode.USER_FROZEN.getCode());
+        verify(flashClient, times(1)).release(eq(RUN), eq(user), anyString());
+        verify(menuClient, never()).deductStock(anyList());
+    }
+
+    @Test
+    void aCancelledFlashOrderReturnsItsCupOnceAndARetryFinishesTheJob() {
+        long user = customer();
+        pricesAre(coconutLatte());
+        when(flashClient.use(eq(RUN), eq(user), anyString())).thenReturn(Result.ok(coconutClaim()));
+        String no = orders.placeFlash(user, RUN).order().orderNo();
+        // service-flash is down when the customer cancels: the order is cancelled anyway, the cup is owed.
+        doReturn(Result.fail(ResultCode.SERVICE_UNAVAILABLE.getCode(), "The flash sale service is unavailable"))
+                .when(flashClient).release(RUN, user, no);
+
+        lifecycle.cancel(no, user);
+
+        assertThat(byNo(no).getStatus()).isEqualTo(CANCELLED.name());
+        assertThat(byNo(no).getFlashRelease()).isEqualTo(FlashReleaser.PENDING);
+        doReturn(Result.ok(true)).when(flashClient).release(RUN, user, no);
+        assertThat(flashReleaser.retryPending()).isEqualTo(1);
+        assertThat(byNo(no).getFlashRelease()).isEqualTo(FlashReleaser.DONE);
+        // Nothing left to retry, and a second cancel changes nothing (BR-12).
+        assertThat(flashReleaser.retryPending()).isZero();
+        assertThatThrownBy(() -> lifecycle.cancel(no, user)).isInstanceOf(BizException.class);
+        verify(flashClient, times(2)).release(RUN, user, no);
+    }
+
+    @Test
+    void anUnpaidFlashOrderExpiresAfterFiveMinutesAndANormalOneDoesNot() {
+        long user = customer();
+        pricesAre(coconutLatte());
+        when(flashClient.use(eq(RUN), eq(user), anyString())).thenReturn(Result.ok(coconutClaim()));
+        when(flashClient.release(eq(RUN), eq(user), anyString())).thenReturn(Result.ok(true));
+        String flashNo = orders.placeFlash(user, RUN).order().orderNo();
+        Order normal = createdOrder();
+        LocalDateTime sixMinutesAgo = LocalDateTime.now().minusMinutes(6);
+        for (String no : List.of(flashNo, normal.getOrderNo())) {
+            orderMapper.update(null, new LambdaUpdateWrapper<Order>()
+                    .eq(Order::getOrderNo, no)
+                    .set(Order::getCreateTime, sixMinutesAgo));
+        }
+
+        lifecycle.cancelExpired();
+
+        assertThat(byNo(flashNo).getStatus()).isEqualTo(CANCELLED.name());
+        assertThat(byNo(flashNo).getFlashRelease()).isEqualTo(FlashReleaser.DONE);
+        assertThat(byNo(normal.getOrderNo()).getStatus()).isEqualTo(CREATED.name());
+        verify(flashClient, times(1)).release(RUN, user, flashNo);
+    }
+
+    private Order byNo(String orderNo) {
+        return orderMapper.selectOne(new LambdaQueryWrapper<Order>().eq(Order::getOrderNo, orderNo));
+    }
+
+    private static PricedItem coconutLatte() {
+        return new PricedItem(9L, "SIGNATURE", text("Coconut Latte"), List.of(), new BigDecimal("29.00"), 1, new BigDecimal("29.00"));
+    }
+
+    private static FlashClaimDTO coconutClaim() {
+        return new FlashClaimDTO("coconut", RUN, text("Coconut Latte for ¥9.9"), 9L, Map.of(), new BigDecimal("9.90"));
     }
 
     private long customer() {

@@ -34,6 +34,11 @@ CREATE TABLE IF NOT EXISTS t_order (
     gift            VARCHAR(600),
     gift_state      VARCHAR(10),
     gift_coupon_id  BIGINT,
+    -- Flash drops (BR-30 to BR-34): the run the order's cup came from (e.g. coconut:20261214:1500), NULL for a
+    -- normal order. When the order is cancelled or refunded the cup goes back: DONE once service-flash took it,
+    -- PENDING while it could not be reached (FlashReleaseJob retries).
+    flash_drop      VARCHAR(64),
+    flash_release   VARCHAR(10),
     CONSTRAINT uk_order_no UNIQUE (order_no)
 );
 CREATE INDEX IF NOT EXISTS idx_order_user ON t_order (user_id);

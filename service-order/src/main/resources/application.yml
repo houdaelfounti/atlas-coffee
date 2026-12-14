@@ -70,6 +70,8 @@ atlas:
   order:
     # Minutes before an unpaid (CREATED) order is automatically cancelled.
     timeout-minutes: 10
+    # Flash-drop orders (BR-33) must be paid sooner, so an unpaid cup goes back to the crowd quickly.
+    flash-pay-minutes: 5
     # How often the timeout job looks for expired unpaid orders.
     timeout-scan-interval-ms: 30000
     pickup-code-length: 4
@@ -80,6 +82,8 @@ atlas:
     prep-seconds-per-item: 90
     # Atlas Rewards: how often picked-up orders whose beans were not confirmed are credited again.
     rewards-retry-interval-ms: 60000
+    # Flash drops: how often cups of closed orders that service-flash did not take back are returned again.
+    flash-release-retry-interval-ms: 30000
   # Sentinel rules (see SentinelRuleProperties). Can be overridden in Nacos Config without a restart.
   sentinel:
     place-order-qps: 5

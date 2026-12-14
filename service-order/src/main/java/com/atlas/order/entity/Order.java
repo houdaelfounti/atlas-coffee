@@ -70,4 +70,10 @@ public class Order {
 
     /** The coupon service-user issued for the gift. */
     private Long giftCouponId;
+
+    /** The flash-drop run the order's cup came from, or null for a normal order. */
+    private String flashDrop;
+
+    /** Giving the cup back after cancel/refund: DONE, PENDING (retried), or null (nothing to give back yet). */
+    private String flashRelease;
 }

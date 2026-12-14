@@ -17,6 +17,7 @@
         <module>service-assistant</module>
         <module>service-promo</module>
         <module>service-community</module>
+        <module>service-flash</module>
         <module>api-gateway</module>
     </modules>
 

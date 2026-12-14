@@ -221,6 +221,7 @@ async function refund() {
       </p>
 
       <div v-if="order.status === 'CREATED' && isOwner" class="pay-box">
+        <p v-if="payLeft && order.flash" class="flash-note"><span aria-hidden="true">⚡</span> {{ t('flash.orderNote') }}</p>
         <i18n-t v-if="payLeft" keypath="order.payWithin" tag="p" class="muted" scope="global">
           <template #time><strong class="countdown">{{ payLeft }}</strong></template>
         </i18n-t>

@@ -11,6 +11,9 @@ public interface OrderService {
 
     PlaceOrderVO place(Long userId, PlaceOrderRequest request);
 
+    /** BR-33: turns the customer's won flash cup (in run {@code instance}) into an order at the drop price. */
+    PlaceOrderVO placeFlash(Long userId, String instance);
+
     /** What the cart would cost now (menu prices, offers, hints), before a coupon; changes nothing. */
     QuoteVO quote(Long userId, PlaceOrderRequest request);
 

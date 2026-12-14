@@ -37,6 +37,16 @@ public class OrderController {
         return Result.ok(orderService.place(Caller.requireUser(userId), request));
     }
 
+    /**
+     * A flash-drop order (BR-33): the cup the customer won in run {@code instance} (from service-flash's grab),
+     * at the drop price, to be paid within atlas.order.flash-pay-minutes. Nothing else can be in it.
+     */
+    @PostMapping("/flash/{instance}")
+    public Result<PlaceOrderVO> placeFlash(@PathVariable String instance,
+                                           @RequestHeader(value = AuthHeaders.USER_ID, required = false) Long userId) {
+        return Result.ok(orderService.placeFlash(Caller.requireUser(userId), instance));
+    }
+
     /** The cart's price right now, with offers and hints; reserves nothing (BR-20). */
     @PostMapping("/quote")
     public Result<QuoteVO> quote(@RequestHeader(value = AuthHeaders.USER_ID, required = false) Long userId,

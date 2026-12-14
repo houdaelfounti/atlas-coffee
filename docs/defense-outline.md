@@ -25,15 +25,18 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
 - Coffee spaces: Study Club, Family & Little Ones, Latte Art, Tea & Matcha. Each has its set, suggested
   drinks and a members' feed where a post can carry a real drink card ("Order this" opens the same drink
   with the same options). Reports, staff moderation, a per-customer posting limit.
+- **Special feature: flash drops (限时秒杀).** Every day at 15:00, 50 Coconut Lattes for ¥9.9, one per
+  customer. Hundreds of taps in the same second, exactly 50 winners: decided in Redis by a Lua script,
+  guarded by two Sentinel rules, in a service of its own.
 - The brief asked for more than CRUD: one request crosses services, checks rules, changes state and
   returns an aggregated object. Here that is `POST /order/place`.
-- By the numbers: 7 services + gateway + Vue front end, 29 business rules, 19 acceptance tests,
-  8 governance capabilities, 112 unit tests, about 11,500 lines of Java (tests included) and 5,000 of Vue,
+- By the numbers: 8 services + gateway + Vue front end, 34 business rules, 19 acceptance tests,
+  9 governance capabilities, 127 unit tests, about 15,000 lines of Java (tests included) and 6,500 of Vue,
   JavaScript and CSS.
 
 ### 3. Architecture and service split
 
-- Diagram: front end → gateway → user / menu / order / assistant / promo / community; Nacos, Sentinel, Redis, MySQL, H2, Qwen.
+- Diagram: front end → gateway → user / menu / order / assistant / promo / community / flash; Nacos, Sentinel, Redis, MySQL, H2, Qwen.
 - Split by business capability and data ownership:
   - service-user owns accounts, wallets, coupons and Atlas Rewards (members, beans): beans and the
     coupons they turn into live in one database, so a redemption is one local transaction.
@@ -47,6 +50,9 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
   - service-community owns the spaces' posts, comments, likes and reports. It asks service-user whether
     the author may post and service-menu what a shared drink costs; nobody depends on it, so a busy feed
     can never slow ordering down.
+  - service-flash owns the flash drops: when they run and who holds which cup, in Redis. service-order
+    asks it to turn a won cup into an order and to take the cup back; it calls nobody, so the rush
+    of a drop stays inside it (bulkhead).
 - Rules: no code dependencies between services, each owns its tables, only DTOs cross boundaries,
   calls by service name.
 
@@ -103,13 +109,16 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
 - BCrypt passwords; JWT key from the `JWT_SECRET` environment variable, never in git.
 - CORS limited to the front end's origin; preflight passes before the auth check.
 
-### 8. Registry, configuration, load balancing
+### 8. Registry, configuration, load balancing, caching
 
 - Nacos registry: services find each other by name.
 - Nacos Config: opening hours, the order rate limit, the prep time per item, the event calendar,
-  the offers (amounts, hours, on/off) and the spaces' posting limits change live. Demo: closing the store takes effect in about a second, with a log line, no restart;
+  the offers (amounts, hours, on/off), the spaces' posting limits and the flash drops (time, cups, tap limits) change live. Demo: closing the store takes effect in about a second, with a log line, no restart;
   moving the Christmas dates switches the theme, the holiday menu and the doors.
 - LoadBalancer: two service-user instances, calls alternate between 8071 and 8072.
+- Caching: the menu in Redis (TTL 10 min), cleared on every stock change. Evidence: one "Cache miss" log
+  line for two reads, the Redis key with its TTL. Trade-off: clearing the whole cache on each order is
+  simple and correct, but busy hours mean more misses.
 
 ### 9. Flow control and circuit breaking
 
@@ -127,11 +136,22 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
 - Graceful degradation without Sentinel: service-promo is optional. If it is down, service-menu hides
   the holiday items (fails closed), service-order pays without the boost, the front end drops the theme.
 
-### 10. Caching
+### 10. Special feature: the flash drop
 
-- Menu cached in Redis (TTL 10 min); every stock change clears it.
-- Evidence: one "Cache miss" log line for two reads, the Redis key with its TTL.
-- Trade-off: clearing the whole cache on each order is simple and correct, but busy hours mean more misses.
+- The problem: 50 cups, a few hundred taps in the same second. Read-then-write anywhere = oversold.
+- One **Lua script** per tap in Redis: has this customer a cup? one left? take it, note the customer.
+  Redis runs scripts one at a time, so this is atomic without locks; under a millisecond per tap; the
+  database sees only the winners (the order).
+- **Two Sentinel rules on one resource** `flashGrab`: a flow rule (200/s, the whole crowd) protects Redis;
+  a hot-parameter rule (2/s per user id) stops auto-clickers without slowing others.
+- **Bulkhead:** its own service; if it is down the card disappears and ordering, menu and payment carry on.
+  Redis down → grabbing pauses (fail closed).
+- **A cup comes back exactly once**: not ordered in 2 min, order cancelled, refunded or unpaid after
+  5 min. The script only returns a cup still marked for that order; if service-flash is unreachable,
+  `FlashReleaseJob` retries.
+- Evidence: `FlashRedisTest` 200 parallel taps for 50 cups → exactly 50; one customer's 10 parallel taps
+  → 1 cup. Live: `node scripts/demo.mjs flash 300` → 50 winners, sold out in a fraction of a second,
+  Sentinel counts in the log. Opening time moved live in Nacos.
 
 ### 11. Front end
 
@@ -312,6 +332,29 @@ back only if the refund won, and only once. `OrderLifecycleTest` races them 20 t
 **Why polling and not WebSocket or SSE?**
 Polling every 4 s while an order is at the bar is simple, works through the gateway and any proxy, and
 is enough for a cafe. Push (SSE through the gateway) would cut requests and delay; it is a next step.
+
+**Why Redis and a Lua script for the flash drop, when stock already uses a conditional SQL UPDATE?**
+Both are one atomic check-and-change; the difference is the load. Hundreds of taps in one second on
+one row turn into a queue of row locks that also slows every normal order of that drink. Redis does it
+in memory, one script at a time, in well under a millisecond, and "one cup per customer" (a second
+structure) is in the same atomic step. Only the 50 winners ever reach the order database.
+
+**Why no message queue, the usual answer for a flash sale?**
+A queue helps when thousands of winners must be turned into orders without overloading the database.
+Here Redis has already reduced the crowd to 50 winners, and each places one ordinary order. With far
+more cups the next step is: win in Redis, put the order on a queue, let the customer pay when it is
+created.
+
+**What if Redis goes down in the middle of a drop?**
+Taps are refused with "paused" instead of guessing (fail closed). Cups already won and orders already
+placed are safe. Honest limit: the Redis in docker-compose has no append-only file, so a crash can lose
+the last seconds of claims; production would use AOF and a replicated Redis.
+
+**How is it fair, and what stops bots?**
+The server's clock opens the drop: a tap before the opening gets 1022 even from a phone whose clock is
+ahead, and every countdown runs on the server's time. First come, first served in Redis. One cup per
+account, a login is required, and the per-customer rule allows 2 taps a second. A real chain would add
+risk control (captcha, device checks), which is outside this project.
 
 **Why is the community its own service?**
 It has its own data (posts, comments, likes, reports), its own load pattern (many reads, bursts of

@@ -1,0 +1,17 @@
+# service-flash: live settings (Nacos Config, dataId service-flash.yaml, group DEFAULT_GROUP).
+# Edit in the Nacos console and Publish; no restart.
+#  - drop changes log "Flash drops changed from Nacos Config: old -> new". Moving daily-at starts a fresh run
+#    with all its cups (handy for a demo: set it one or two minutes ahead).
+#  - limit changes log "Sentinel rules reloaded from Nacos Config: flashGrab <= ...".
+atlas:
+  flash:
+    grab-qps: 200
+    taps-per-second: 2
+    claim-seconds: 120
+    drops:
+      coconut:
+        enabled: true
+        price: 9.90
+        cups: 50
+        daily-at: "15:00"
+        minutes: 30

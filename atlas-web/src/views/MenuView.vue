@@ -14,6 +14,7 @@ import { beansFor, loadRewards, rewards } from '../rewards'
 import { boostToday, loadEvent } from '../events'
 import EventBanner from '../components/EventBanner.vue'
 import OfferStrip from '../components/OfferStrip.vue'
+import FlashDrop from '../components/FlashDrop.vue'
 import { benefitOf, loadOffers, offerByCode, offers } from '../offers'
 
 // BR-03, also enforced by the order service: per item (all options together) and per order.
@@ -400,6 +401,8 @@ function showCart() {
       </div>
 
       <EventBanner />
+
+      <FlashDrop v-if="!loading && !loadError" :drinks="menu.drinks" :option-groups="menu.optionGroups" />
 
       <OfferStrip v-if="!loading && !loadError" :offers="offers.list" :drinks="menu.drinks" :disabled="placing" @add="addSet" />
 

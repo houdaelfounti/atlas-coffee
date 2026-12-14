@@ -13,7 +13,9 @@ toddlers, a coupon for bringing a friend) apply by themselves, always in the com
 customer most, and the cart says what to add to get the next one. **Coffee spaces** bring people who
 like the same drinks together (a study club, families with little ones, latte-art fans, tea lovers): each
 space has its own set and suggestions and a members' feed where people share the drink they order,
-exactly as they order it, so anyone can order the same with one tap. Baristas work through a live queue,
+exactly as they order it, so anyone can order the same with one tap. Every afternoon a **flash drop**
+puts 50 Coconut Lattes on sale for ¥9.9: a countdown, one tap to grab a cup, one cup per customer, and
+never a cup more than there is, however many people tap in the same second. Baristas work through a live queue,
 answer support requests, post tips in the spaces and look after reported posts, and hand drinks over
 against the customer's code. The front end is in English and 简体中文.
 
@@ -35,6 +37,7 @@ balancing, gateway, flow control, circuit breaking, caching) that can be seen wo
 - [Seasonal events](#seasonal-events)
 - [Offers and combos](#offers-and-combos)
 - [Coffee spaces](#coffee-spaces)
+- [Flash drops](#flash-drops)
 - [API](#api)
 - [Business rules and order lifecycle](#business-rules-and-order-lifecycle)
 - [Testing](#testing)
@@ -54,6 +57,7 @@ flowchart TB
     gw -->|lb://service-assistant| assistant["service-assistant<br/>:8101 · Sentinel"]
     gw -->|lb://service-promo| promo["service-promo<br/>:8111 · events · offers"]
     gw -->|lb://service-community| community["service-community<br/>:8121 · spaces · Sentinel"]
+    gw -->|lb://service-flash| flash["service-flash<br/>:8131 · flash drops · Sentinel"]
     order -->|"OpenFeign + LoadBalancer"| user
     order -->|"OpenFeign + LoadBalancer"| menu
     assistant -->|"OpenFeign: catalog"| menu
@@ -66,17 +70,20 @@ flowchart TB
     promo -->|"OpenFeign: door gifts"| user
     community -->|"OpenFeign: author, frozen check"| user
     community -->|"OpenFeign: drink cards priced"| menu
+    order -->|"OpenFeign: use / return a won cup"| flash
     user --> mysql[("MySQL 8<br/>users · wallets · coupons · beans")]
     menu --> h2m[("H2<br/>menu · options · stock")]
-    menu --> redis[("Redis 7<br/>menu cache")]
+    menu --> redis[("Redis 7<br/>menu cache · flash cups")]
     order --> h2o[("H2<br/>orders")]
     assistant --> h2a[("H2<br/>support requests")]
     promo --> h2p[("H2<br/>opened advent doors")]
     community --> h2c[("H2<br/>posts · comments · likes · reports")]
+    flash -->|"Lua scripts"| redis
 ```
 
-All services register in **Nacos** (registry). service-order, service-assistant, service-promo and service-community
-also read live settings from Nacos Config; service-order, service-assistant and service-community report to the **Sentinel Dashboard**. `atlas-common` is a shared library (result envelope,
+All services register in **Nacos** (registry). service-order, service-assistant, service-promo, service-community and
+service-flash also read live settings from Nacos Config; service-order, service-assistant, service-community and
+service-flash report to the **Sentinel Dashboard**. `atlas-common` is a shared library (result envelope,
 error codes, JWT, cross-service DTOs), not a service.
 
 | Module | Role | Port | Owns |
@@ -88,6 +95,7 @@ error codes, JWT, cross-service DTOs), not a service.
 | `service-assistant` | Consumer | 8101 | Chat assistant (Qwen with a rule-based fallback), suggestions, support requests |
 | `service-promo` | Provider and consumer | 8111 | Seasonal event calendar, advent doors, double-beans days, offers and combos |
 | `service-community` | Provider and consumer | 8121 | Coffee spaces: members, posts with drink cards, comments, likes, reports, moderation |
+| `service-flash` | Provider | 8131 | Flash drops: daily windows, cups and who won them (in Redis), per-customer and crowd limits |
 | `atlas-common` | Library | | `Result`, `ResultCode`, `BizException`, `JwtUtil`, DTOs |
 | `atlas-web` | Front end | 5173 | Customer pages and the barista queue |
 
@@ -128,16 +136,17 @@ sequenceDiagram
 
 | Capability | How | Where to see it |
 |---|---|---|
-| Registry and discovery | Nacos; every service registers under its module name | Nacos console > Service list: 7 services, service-user with 2 instances |
-| Config center, live refresh | Nacos Config `service-order.yaml`: opening hours, the order QPS limit and the prep time per item. `service-assistant.yaml`: model on/off, model name, chat limit. `service-promo.yaml`: event dates, double-beans days and offers (amount, hours, on/off). `service-community.yaml`: posts and comments per minute, the report threshold, a space on or off | Edit and publish in the console: service-order logs `Store hours changed from Nacos Config`, `Sentinel rules reloaded`, `Prep time changed from Nacos Config`; the customer's wait estimate follows. Switching the model off makes the chat answer with rules at once. Changing the Christmas dates switches the theme, the holiday menu and the doors on or off (`Events changed from Nacos Config`); changing an offer's amount or hours applies to the next cart (`Offers changed from Nacos Config`); a new posting limit applies at once (`Sentinel rules reloaded from Nacos Config: communityPost <= N per customer per minute`); no restart |
+| Registry and discovery | Nacos; every service registers under its module name | Nacos console > Service list: 8 services, service-user with 2 instances |
+| Config center, live refresh | Nacos Config `service-order.yaml`: opening hours, the order QPS limit and the prep time per item. `service-assistant.yaml`: model on/off, model name, chat limit. `service-promo.yaml`: event dates, double-beans days and offers (amount, hours, on/off). `service-community.yaml`: posts and comments per minute, the report threshold, a space on or off. `service-flash.yaml`: a drop's time, cups and price, the tap limits | Edit and publish in the console: service-order logs `Store hours changed from Nacos Config`, `Sentinel rules reloaded`, `Prep time changed from Nacos Config`; the customer's wait estimate follows. Switching the model off makes the chat answer with rules at once. Changing the Christmas dates switches the theme, the holiday menu and the doors on or off (`Events changed from Nacos Config`); changing an offer's amount or hours applies to the next cart (`Offers changed from Nacos Config`); a new posting limit applies at once (`Sentinel rules reloaded from Nacos Config: communityPost <= N per customer per minute`); moving a flash drop's `daily-at` starts a fresh run at that time (`Flash drops changed from Nacos Config`); no restart |
 | Load balancing | Spring Cloud LoadBalancer (round robin) behind OpenFeign and the gateway's `lb://` routes | `GET /api/order/lb/port`: the service-user port alternates 8071 / 8072 |
 | API gateway | Spring Cloud Gateway: public routes only, JWT check, strips client-sent identity headers, CORS | No token: HTTP 401; internal endpoints such as `/api/menu/stock/deduct`: 404 |
 | Flow control | Sentinel flow rules on `placeOrder` (5 QPS) and on chat messages, `assistantChat` (5 QPS: the model costs money per call) | A burst of orders: "The store is busy" (code 429); dashboard shows blocked QPS |
 | Hot-parameter flow control (per customer) | Sentinel `ParamFlowRule` on `communityPost` (3 a minute) and `communityComment` (6 a minute), counted per user id: one customer posting in a loop is stopped without slowing anyone else down. A plain QPS rule would block every customer together | `node scripts/demo.mjs spaces`: posts 1 to 3 published, 4 and 5 refused with code 1021 "You can post 3 times a minute", bob right after still posts; log `communityPost blocked for user 1 by Sentinel hot-parameter rule` |
+| High-concurrency flash sale (秒杀) | The cups are decided in **Redis by one Lua script per tap** (atomic: no cup counted twice, never two for one customer), before any database is involved. Sentinel on `flashGrab`: a **flow rule** (200 taps/s for everyone) shields Redis from a stampede, and a **hot-parameter rule** (2 taps/s per customer) stops auto-clickers. A separate service is the **bulkhead**: the rush never touches the menu, normal orders or payment | `node scripts/demo.mjs flash 300`: 300 customers tap at the moment the drop opens, exactly 50 win, nobody twice; one customer tapping 5 times holds one cup; logs `Flash coconut:...: SOLD OUT 0.4 s after it opened` and `flashGrab: Sentinel turned away N tap(s) by the crowd rule and M by the per-customer rule` |
 | Circuit breaking and fallback | Sentinel degrade rules on the menu-price and user-lookup Feign calls (error ratio > 50 % of at least 3 calls in 10 s, open 10 s); Feign fallback factories. A degrade rule on the language-model call, `assistantLlm` (open 30 s), with the rule-based assistant as fallback | Stop service-menu: 3 × "unavailable", then "(circuit open)" without calling it; recovers after restart. Model unreachable: the chat answers with rules ("basic answers"), then logs `circuit breaker OPEN, model call skipped` |
 | Caching | Spring Cache on Redis for the menu (`menu::drinks`, `menu::<id>`, TTL 10 min), cleared on every stock change; a cache read error counts as a miss, so the menu works without Redis | First read logs `Cache miss: loading drink 1`, the next one does not; `redis-cli ttl menu::1` |
 | Compensation | Reverse-order undo of stock and coupon, guarded by a conditional status update so nothing is restored twice | Cancel the same order 5 times in parallel: stock restored once |
-| Graceful degradation | service-promo is optional: service-menu fails closed (holiday items hidden and refused while it cannot ask), service-order prices orders without offers (full price, and the customer is told) and pays without the boost (fallback 100 %), the front end drops the theme and the offer cards. In the spaces, reading needs no other service: with service-menu down a post can still go out without its drink card, and with service-user down posting pauses (fail closed: a frozen account could not be checked) while the feeds keep working | Stop service-promo: the regular menu, ordering and payment keep working; logs `seasonal items hidden until it answers`, `priced without offers, service-promo unavailable`, `no event bean boost, service-promo unavailable`; back on its own within 30 s of a restart (`service-promo reachable again`). Stop service-menu: a post with a drink gets "Post without the drink, or try again in a moment", words alone go out |
+| Graceful degradation | service-promo is optional: service-menu fails closed (holiday items hidden and refused while it cannot ask), service-order prices orders without offers (full price, and the customer is told) and pays without the boost (fallback 100 %), the front end drops the theme and the offer cards. In the spaces, reading needs no other service: with service-menu down a post can still go out without its drink card, and with service-user down posting pauses (fail closed: a frozen account could not be checked) while the feeds keep working | Stop service-promo: the regular menu, ordering and payment keep working; logs `seasonal items hidden until it answers`, `priced without offers, service-promo unavailable`, `no event bean boost, service-promo unavailable`; back on its own within 30 s of a restart (`service-promo reachable again`). Stop service-menu: a post with a drink gets "Post without the drink, or try again in a moment", words alone go out. Stop service-flash: the flash card disappears, everything else works; a flash order cancelled meanwhile is cancelled at once and its cup returned when service-flash is back (`Flash release job: returned the cups of 1 closed order(s)`) |
 | Retry with idempotency | Beans are credited at pickup with a best-effort Feign call; if service-user is down the pickup still succeeds and `RewardsRetryJob` credits the order later. service-user credits each order number once (unique key), so retries never double the beans. Advent gifts work the same way: service-user gives each door's gift once per customer (`advent:<event>:<day>:<user>`), so a lost answer is fixed by opening the door again. An offer's gift coupon is issued at pickup once per order (`offer:<orderNo>`) and retried by the same job | Stop service-user, hand over an order: log `beans not credited yet`; start it again: `Rewards retry job: credited 1 picked-up order(s)` |
 
 `scripts/demo.mjs` triggers each of these from the command line (see [Testing](#testing)).
@@ -171,7 +180,7 @@ The Spring versions are fixed by the course.
 ```bash
 docker compose up -d
 docker compose ps        # wait until mysql, redis and nacos are "healthy" (Nacos takes about a minute)
-nacos/publish.sh         # once: publishes nacos/*.yaml (service-order, -assistant, -promo, -community) to Nacos Config
+nacos/publish.sh         # once: publishes nacos/*.yaml (service-order, -assistant, -promo, -community, -flash) to Nacos Config
 ```
 
 The MySQL schema and seed data in `db/init` are loaded when the volume is first created.
@@ -192,6 +201,7 @@ java -jar service-menu/target/service-menu-1.0-SNAPSHOT.jar
 java -jar service-order/target/service-order-1.0-SNAPSHOT.jar
 java -jar service-assistant/target/service-assistant-1.0-SNAPSHOT.jar
 java -jar service-community/target/service-community-1.0-SNAPSHOT.jar
+java -jar service-flash/target/service-flash-1.0-SNAPSHOT.jar
 java -jar api-gateway/target/api-gateway-1.0-SNAPSHOT.jar
 ```
 
@@ -240,6 +250,7 @@ development-only key, so the project runs out of the box; set a real secret anyw
 | 8101 | service-assistant |
 | 8111 | service-promo |
 | 8121 | service-community |
+| 8131 | service-flash |
 | 3307 | MySQL (root / root, database `atlas_user`) |
 | 6379 | Redis |
 | 8848 (+ 9848, 9849 gRPC) | Nacos, console http://localhost:8848/nacos (auth disabled) |
@@ -477,6 +488,43 @@ exchange apps but around coffee. Four spaces ship with the app:
   ("New posts (2), show them") instead of moving what the customer is reading. Older posts load in pages
   of 20.
 
+## Flash drops
+
+**service-flash** runs the flash sale (限时秒杀) coffee chains are known for: once a day one drink goes on
+sale for a fraction of its price, for a short time, with a fixed number of cups and one per customer. The
+drop that ships: **Coconut Latte for ¥9.9** (usually ¥29), 50 cups, every day at 15:00 for 30 minutes.
+
+- **The hard part is the crowd, not the price.** When a drop opens, hundreds of people tap within the same
+  second for 50 cups. If two taps read "1 left" from a database before either writes, both win.
+  service-flash decides each tap in **Redis with one Lua script**: has this customer a cup already, is one
+  left, take it and note who has it. Redis runs a script on its own, so the 50 cups go to exactly 50
+  customers, never two to one person, and no database is touched until someone has really won.
+- **Winning a cup is not ordering it.** A won cup is kept for its customer for 2 minutes; the menu page
+  places the order at once and opens it to pay. service-order (`POST /order/flash/{run}`) asks
+  service-flash to mark the cup as used by that order number (a cup goes into one order only), takes the
+  stock from service-menu, and records the discount like an offer ("Flash Drop −¥19.10"), so receipts,
+  refunds and the queue need nothing special. A flash order takes no coupon and no other offer, and must
+  be paid within 5 minutes instead of 10.
+- **Cups that are not used go back to the crowd.** A cup not ordered within 2 minutes, an order
+  cancelled, refunded or not paid in time: the cup returns to the pool once (the script checks it still
+  belongs to that order) and someone else can grab it. A customer can also give a won cup back. If
+  service-flash cannot be reached when a flash order is cancelled, the cancel goes through and
+  `FlashReleaseJob` returns the cup later.
+- **Two Sentinel rules on one resource, `flashGrab`.** A flow rule (200 taps a second for everyone) keeps a
+  stampede from hitting Redis at full speed: the others are told "So many people are grabbing right now,
+  tap again". A hot-parameter rule per user id (2 taps a second) stops one customer's auto-clicker without
+  slowing anyone else down ("One tap is enough"). Both limits are live in Nacos; every 5 s the log says
+  how many taps each rule turned away.
+- **A service of its own on purpose (bulkhead).** The rush lands on service-flash and Redis; the menu,
+  normal orders and payment do not share its threads or a database with it. If service-flash is down,
+  the flash card disappears and the rest of the app carries on. If Redis is down, grabbing pauses (fail
+  closed: without Redis nobody can be sure the cups are counted right).
+- **Configuration only.** Drops are `atlas.flash.drops.<key>` (item, options, price, cups, daily time and
+  length, names in both languages); `nacos/service-flash.yaml` changes them live. Moving `daily-at` starts
+  a fresh run with all its cups, which is how the demo opens a drop a minute from now.
+- **Everyone sees the same countdown.** Every answer carries the server's time, and the page counts down
+  against that rather than the phone's clock, so the button goes live for everyone at the same moment.
+
 ## API
 
 Everything goes through the gateway at `http://localhost:9000/api`. Only login is public; every other
@@ -528,12 +576,16 @@ call needs `Authorization: Bearer <token>`. The gateway turns the token into `X-
 | POST | `/community/posts/{id}/delete`, `/community/comments/{id}/delete` | author, barista | Delete |
 | GET | `/community/moderation` | barista | Hidden posts and reported posts waiting for a decision, with the reasons |
 | POST | `/community/posts/{id}/hide`, `/restore` | barista | Hide with an optional `{note}` for the author; keep visible |
+| GET | `/flash/drops` | any | Today's drops: status (UPCOMING, LIVE, SOLD_OUT, ENDED), cups left, start and end, `serverTime`, the caller's cup (`mine`) |
+| POST | `/flash/{key}/grab` | customer | Try for a cup → `{result: WON or ALREADY, drop}`; 1022 not on now, 1023 all gone, 429 too many taps |
+| POST | `/flash/{key}/give-back` | customer | Give back a won cup that is not in an order yet |
+| POST | `/order/flash/{run}` | customer | Turn the caller's won cup in run `{key}:{yyyyMMdd}:{HHmm}` into an order at the drop price (pay within 5 min) |
 | GET | `/order/lb/port`, `/user/port`, `/order/port` | any | Load-balancing demo: which instance answered |
 
 Internal endpoints (wallet deduct/restore, coupon validate/use/restore, `/rewards/earn` and
 `/rewards/grant`, menu prices, stock and `/menu/catalog`, service-order's `/internal/...` reads for the
 assistant, and service-promo's `/promo/internal/seasons`, `/promo/internal/boost` and
-`/promo/internal/offers/quote`) are called only by
+`/promo/internal/offers/quote`, service-flash's `/flash/internal/claims/use` and `/release`) are called only by
 other services over Feign. The gateway has no route for them, so from outside they are 404.
 
 **Responses** always use one envelope: `{"code": 200, "message": "success", "data": ...}`. Business
@@ -566,6 +618,9 @@ real HTTP statuses.
 | 1019 | Join this space to post and comment |
 | 1020 | This post cannot be published (it contains a link) |
 | 1021 | Posting too fast (per-customer limit) |
+| 1022 | The flash drop is not on now (not started, or over for today) |
+| 1023 | All cups of the flash drop are gone |
+| 1024 | No cup reserved in this flash drop (never won, given back, expired, or already in another order) |
 
 ## Business rules and order lifecycle
 
@@ -600,6 +655,11 @@ real HTTP statuses.
 | BR-27 | Each customer posts at most 3 times and comments at most 6 times a minute (changeable live) |
 | BR-28 | One like and one report per customer and post; the numbers are counted from those, never stored |
 | BR-29 | Reports from 3 different customers hide a post until staff decide; a post staff kept is not hidden by reports again; a hidden post is seen only by its author and staff |
+| BR-30 | A flash drop runs only in its daily window (Asia/Shanghai), for customers only |
+| BR-31 | A drop sells at most its number of cups, one per customer, decided atomically; taps are limited for everyone and per customer |
+| BR-32 | A won cup is kept for 2 minutes, then goes back to the pool; the customer may give it back sooner |
+| BR-33 | A flash order holds exactly that cup at the drop price (recorded as a discount on the menu price), with no coupon or other offer, and must be paid within 5 minutes |
+| BR-34 | A cancelled, refunded or expired flash order returns its cup exactly once (retried if service-flash is down) |
 
 ```mermaid
 stateDiagram-v2
@@ -629,7 +689,7 @@ The front end notices by polling (every 4 s while an order is at the bar).
 
 ## Testing
 
-**Unit tests, no infrastructure needed** (112 tests):
+**Unit tests** (127 tests; all but 6 need no infrastructure):
 
 - `StockConcurrencyTest` fires 20 parallel deductions at the 3 remaining Lattes and checks that exactly
   3 succeed and stock ends at 0. It also covers multi-cup orders, options sharing one stock, an order
@@ -642,7 +702,7 @@ The front end notices by polling (every 4 s while an order is at the bar).
   racing "Start preparing" lets exactly one of them win (20 rounds), that staff never receive pickup
   codes, and the queue position and wait estimate. Three more check that pickup credits beans once, still
   succeeds with service-user down, and that the retry job credits the order afterwards.
-- service-user (13 tests): `RewardsRulesTest` (beans per yuan, Gold rate, rounding, level threshold) and
+- service-user Rewards (18 tests): `RewardsRulesTest` (beans per yuan, Gold rate, rounding, level threshold) and
   `RewardsServiceTest` on H2 with the production schema: welcome bonus once, an order credited once even
   by 10 parallel calls, Gold after 500 beans in 12 months and not from older orders, redeem creates a
   coupon that follows BR-05, a repeated request id spends once, and 6 parallel redeems with beans for
@@ -677,9 +737,19 @@ The front end notices by polling (every 4 s while an order is at the bar).
   accounts and service-user down (nothing posted); the per-customer limit (the 4th post in a minute is
   refused, another customer is not); 10 parallel likes by one customer count once; reports hide a post
   at 3, the reporter stops seeing it, staff keep or hide it; deleting own posts and comments only.
+- Flash drops: `DropCatalogTest` (4, no Spring: drops from configuration, broken or switched-off drops
+  left out, a run is upcoming, live, then over, and moving the time makes a fresh run) and `FlashRedisTest`
+  (6, against the local Redis, database 15, **skipped if no Redis answers**): 200 customers at once for 50
+  cups give exactly 50 winners; one customer tapping 10 times at once gets one cup; a cup goes into one
+  order and comes back once; an unordered cup expires and someone else can win it; the service's opening
+  time, customer-only rule and sold-out answer; the per-customer Sentinel rule slows one customer and not
+  the next. 5 in `OrderLifecycleTest`: a won cup becomes an order at the drop price with a 5-minute pay
+  window, no order without a cup, a frozen account's cup goes back, a cancel returns the cup once (and the
+  retry job finishes it when service-flash was down), and an unpaid flash order expires after 5 minutes
+  while a normal one does not.
 
 ```bash
-mvn -pl service-menu,service-order,service-assistant,service-user,service-promo,service-community -am test
+mvn -pl service-menu,service-order,service-assistant,service-user,service-promo,service-community,service-flash -am test
 ```
 
 **End-to-end, against the running system:** `scripts/demo.mjs` (Node, no dependencies) drives the
@@ -694,9 +764,13 @@ node scripts/demo.mjs lb        # service-user port alternates between two insta
 node scripts/demo.mjs cache     # Redis key and "Cache miss" log: database first, then cache
 node scripts/demo.mjs store     # opening hours as currently configured in Nacos
 node scripts/demo.mjs spaces    # one customer posts 5 times: 3 published, 2 refused (per-customer limit), bob unaffected
+node scripts/demo.mjs flash 300 # waits for a flash drop to open, then 300 simulated customers tap at once: exactly 50 cups
 ```
 
-Set `ATLAS_API` to point it at another gateway.
+Set `ATLAS_API` to point it at another gateway. `flash` signs tokens for simulated customers (ids 900000
+and up) with `JWT_SECRET` (the development key if unset), so it must match the gateway's; they never
+order, so their cups go back after 2 minutes (`--give-back` returns them at once). If no drop opens
+within 5 minutes it says how to move one in Nacos.
 
 ## Demo
 
@@ -762,6 +836,14 @@ to expect.
   audit trail of staff actions.
 - **Posts are in H2 like orders**, so a restart of service-community goes back to the seed posts.
   For a real deployment the posts would move to MySQL; the code uses only portable SQL.
+- **Flash cups live in Redis, not in a database.** Redis answers a tap in well under a millisecond and runs
+  each Lua script alone, which is exactly what a few hundred people in the same second need; a database
+  row lock would queue them. The cost: Redis is now part of correctness, not just a cache, so service-flash
+  refuses taps when Redis is down instead of guessing. Runs keep their keys for 2 days, then Redis drops
+  them.
+- **A flash cup is not stock.** The drop's 50 cups are a quota on top of the menu stock; the stock is
+  taken only when the won cup becomes an order. If the item really ran out, the order fails (1004) and the
+  cup goes back.
 - **Spring Boot 3.0.2** is required by the course; IDEs flag some of its dependencies as vulnerable.
 
 ## Troubleshooting
@@ -784,7 +866,7 @@ atlas-cloud/
 ├── pom.xml                  parent: module list and all versions
 ├── docker-compose.yml       MySQL, Redis, Nacos, Sentinel Dashboard
 ├── db/init/                 MySQL schema and seed data for service-user
-├── nacos/                   service-order, -assistant, -promo and -community .yaml (Nacos Config) and publish.sh
+├── nacos/                   service-order, -assistant, -promo, -community and -flash .yaml (Nacos Config) and publish.sh
 ├── atlas-common/            shared library: Result, ResultCode, BizException, JwtUtil, DTOs
 ├── service-user/            login, users, wallet, coupons, Atlas Rewards (MySQL)
 ├── service-menu/            menu, options, prices, stock, Redis cache (H2)
@@ -792,6 +874,7 @@ atlas-cloud/
 ├── service-assistant/       chat assistant (Qwen + rules), recommender, support requests (H2)
 ├── service-promo/           seasonal event calendar, advent doors, double-beans days, offers (H2)
 ├── service-community/       coffee spaces: posts, drink cards, comments, likes, reports, moderation (H2)
+├── service-flash/           flash drops: daily windows, cups and winners in Redis (Lua), Sentinel limits
 ├── api-gateway/             routes, JWT filter, CORS
 ├── atlas-web/               Vue 3 front end, English and 简体中文
 ├── scripts/demo.mjs         end-to-end demo and test driver

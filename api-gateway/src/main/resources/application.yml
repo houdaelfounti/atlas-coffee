@@ -65,6 +65,14 @@ spring:
             - Path=/api/promo/events/current,/api/promo/advent,/api/promo/advent/open/*,/api/promo/offers
           filters:
             - StripPrefix=1
+        # Flash drops: only the customer endpoints. /flash/internal/** (claims used and released by
+        # service-order) has no route, so it answers 404 here.
+        - id: flash
+          uri: lb://service-flash
+          predicates:
+            - Path=/api/flash/drops,/api/flash/*/grab,/api/flash/*/give-back
+          filters:
+            - StripPrefix=1
         # Coffee spaces: every service-community endpoint is for the front end (feeds, posts, comments,
         # likes, reports, staff moderation); there is nothing internal to hide.
         - id: community

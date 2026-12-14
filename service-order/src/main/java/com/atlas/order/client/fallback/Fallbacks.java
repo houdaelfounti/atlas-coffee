@@ -38,6 +38,7 @@ final class Fallbacks {
             case "service-menu" -> "The menu service";
             case "service-user" -> "The user service";
             case "service-promo" -> "The promotions service";
+            case "service-flash" -> "The flash sale service";
             default -> service;
         };
     }

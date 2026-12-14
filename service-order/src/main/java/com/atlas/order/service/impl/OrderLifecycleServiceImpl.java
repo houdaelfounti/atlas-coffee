@@ -13,6 +13,7 @@ import com.atlas.order.entity.Order;
 import com.atlas.order.mapper.OrderMapper;
 import com.atlas.order.service.OrderLifecycleService;
 import com.atlas.order.service.support.BeanBoost;
+import com.atlas.order.service.support.FlashReleaser;
 import com.atlas.order.service.support.OrderAssembler;
 import com.atlas.order.service.support.RewardsCreditor;
 import com.atlas.order.vo.OrderVO;
@@ -53,6 +54,7 @@ public class OrderLifecycleServiceImpl implements OrderLifecycleService {
     private final OrderAssembler assembler;
     private final RewardsCreditor rewardsCreditor;
     private final BeanBoost beanBoost;
+    private final FlashReleaser flashReleaser;
 
     // ---------------------------------------------------------------- customer
 
@@ -64,7 +66,7 @@ public class OrderLifecycleServiceImpl implements OrderLifecycleService {
         }
         if (isExpired(order)) {
             // The timeout job hasn't reached it yet; cancel it now instead of accepting late payment.
-            cancelAndRestore(order, "payment attempted after the " + orderProperties.getTimeoutMinutes() + " min timeout");
+            cancelAndRestore(order, "payment attempted after the " + payMinutes(order) + " min timeout");
             throw new BizException(ResultCode.ORDER_STATUS_INVALID, "This order expired and has been cancelled");
         }
 
@@ -114,15 +116,19 @@ public class OrderLifecycleServiceImpl implements OrderLifecycleService {
         return assembler.toVO(find(orderNo));
     }
 
+    /** BR-09, and BR-33 for flash-drop orders, which have a shorter payment window. */
     @Override
     public int cancelExpired() {
-        LocalDateTime deadline = LocalDateTime.now().minusMinutes(orderProperties.getTimeoutMinutes());
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime deadline = now.minusMinutes(orderProperties.payMinutes(false));
+        LocalDateTime flashDeadline = now.minusMinutes(orderProperties.payMinutes(true));
         List<Order> expired = orderMapper.selectList(new LambdaQueryWrapper<Order>()
                 .eq(Order::getStatus, CREATED.name())
-                .lt(Order::getCreateTime, deadline));
+                .and(w -> w.lt(Order::getCreateTime, deadline)
+                        .or(flash -> flash.isNotNull(Order::getFlashDrop).lt(Order::getCreateTime, flashDeadline))));
         int cancelled = 0;
         for (Order order : expired) {
-            if (cancelAndRestore(order, "unpaid for " + orderProperties.getTimeoutMinutes() + " min")) {
+            if (cancelAndRestore(order, "unpaid for " + payMinutes(order) + " min")) {
                 cancelled++;
             }
         }
@@ -198,8 +204,9 @@ public class OrderLifecycleServiceImpl implements OrderLifecycleService {
             return false;
         }
         restoreCouponAndStock(order);
-        log.info("Order {} CREATED -> CANCELLED ({}): stock{} restored",
-                order.getOrderNo(), reason, order.getCouponId() != null ? " and coupon " + order.getCouponId() : "");
+        log.info("Order {} CREATED -> CANCELLED ({}): stock{} restored{}",
+                order.getOrderNo(), reason, order.getCouponId() != null ? " and coupon " + order.getCouponId() : "",
+                order.getFlashDrop() != null ? ", flash cup returned" : "");
         return true;
     }
 
@@ -231,7 +238,10 @@ public class OrderLifecycleServiceImpl implements OrderLifecycleService {
         return true;
     }
 
-    /** Compensation shared by cancel and refund. A failure is logged loudly; the status change stands. */
+    /**
+     * Compensation shared by cancel and refund. A failure is logged loudly; the status change stands. A flash
+     * order's cup also goes back to its drop (BR-34), retried later if service-flash is unreachable.
+     */
     private void restoreCouponAndStock(Order order) {
         List<OrderItemRequest> lines = assembler.stockLines(assembler.items(order));
         Long couponId = order.getCouponId();
@@ -249,6 +259,7 @@ public class OrderLifecycleServiceImpl implements OrderLifecycleService {
             log.error("COMPENSATION FAILED: order {} closed but stock not restored: {}",
                     order.getOrderNo(), e.getMessage());
         }
+        flashReleaser.release(order);
     }
 
     /** CREATED -> PAID with a fresh pickup code. A duplicate code hits the unique index, so try another. */
@@ -321,7 +332,11 @@ public class OrderLifecycleServiceImpl implements OrderLifecycleService {
     }
 
     private boolean isExpired(Order order) {
-        return order.getCreateTime().isBefore(LocalDateTime.now().minusMinutes(orderProperties.getTimeoutMinutes()));
+        return order.getCreateTime().isBefore(LocalDateTime.now().minusMinutes(payMinutes(order)));
+    }
+
+    private int payMinutes(Order order) {
+        return orderProperties.payMinutes(order.getFlashDrop() != null);
     }
 
     private String randomPickupCode() {

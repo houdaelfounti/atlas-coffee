@@ -29,6 +29,12 @@ export const api = {
   openDoor: (day) => http.post(`/promo/advent/open/${day}`),
   // Offers and combos (service-promo): Study Session, Family Table, Little Ones, Bring a Friend.
   offers: () => http.get('/promo/offers'),
+  // Flash drops (service-flash): today's drops, a tap to grab a cup, giving a won cup back; then the
+  // order service turns the won cup into an order at the drop price.
+  flashDrops: () => http.get('/flash/drops'),
+  grabFlash: (key) => http.post(`/flash/${encodeURIComponent(key)}/grab`),
+  giveBackFlash: (key) => http.post(`/flash/${encodeURIComponent(key)}/give-back`),
+  placeFlash: (instance) => http.post(`/order/flash/${encodeURIComponent(instance)}`),
 
   // Coffee spaces (service-community): feeds, posts with drink cards, comments, likes, reports, moderation.
   spaces: () => http.get('/community/spaces'),

@@ -38,7 +38,10 @@ public enum ResultCode {
     DOOR_NOT_OPEN(1018, "This door cannot be opened today"),
     NOT_IN_SPACE(1019, "Join this space to post and comment"),
     CONTENT_REJECTED(1020, "This post cannot be published"),
-    POSTING_TOO_FAST(1021, "You are posting too fast, please wait a minute");
+    POSTING_TOO_FAST(1021, "You are posting too fast, please wait a minute"),
+    FLASH_NOT_LIVE(1022, "This flash drop is not on right now"),
+    FLASH_SOLD_OUT(1023, "All cups in this flash drop are gone"),
+    FLASH_NO_CLAIM(1024, "You have no cup reserved in this flash drop");
 
     private final int code;
     private final String message;

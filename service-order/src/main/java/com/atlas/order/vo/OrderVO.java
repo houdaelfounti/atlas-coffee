@@ -19,6 +19,7 @@ import java.util.List;
  *                    payAmount = totalAmount - offerDiscount - discountAmount.
  * @param offers      the combos applied, for the receipt; empty when none.
  * @param gift        the coupon the order earns for the next visit, or null.
+ * @param flash       a flash-drop order: one cup at the drop price, paid within atlas.order.flash-pay-minutes.
  */
 public record OrderVO(String orderNo, Long userId, String status,
                       BigDecimal totalAmount, BigDecimal offerDiscount, BigDecimal discountAmount, BigDecimal payAmount,
@@ -26,7 +27,7 @@ public record OrderVO(String orderNo, Long userId, String status,
                       LocalDateTime createTime, LocalDateTime payTime, LocalDateTime payDeadline,
                       LocalDateTime prepareTime, LocalDateTime readyTime, LocalDateTime pickupTime,
                       LocalDateTime refundTime, Integer beansEarned, Integer beanBoost,
-                      List<AppliedOfferDTO> offers, OrderGiftVO gift,
+                      List<AppliedOfferDTO> offers, OrderGiftVO gift, boolean flash,
                       OrderProgressVO progress,
                       List<OrderItemVO> items) {
 
@@ -34,6 +35,6 @@ public record OrderVO(String orderNo, Long userId, String status,
     public OrderVO withoutPickupCode() {
         return new OrderVO(orderNo, userId, status, totalAmount, offerDiscount, discountAmount, payAmount, couponId,
                 null, createTime, payTime, payDeadline, prepareTime, readyTime, pickupTime, refundTime, beansEarned,
-                beanBoost, offers, gift, progress, items);
+                beanBoost, offers, gift, flash, progress, items);
     }
 }

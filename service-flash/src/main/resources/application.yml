@@ -1,0 +1,51 @@
+server:
+  port: 8131
+
+spring:
+  application:
+    name: service-flash
+  config:
+    # Nacos Config: service-flash.yaml (group DEFAULT_GROUP) overrides the atlas.flash.* defaults below
+    # without a restart (a drop's time, price or cups, the Sentinel limits). Published from
+    # nacos/service-flash.yaml by nacos/publish.sh.
+    import: optional:nacos:service-flash.yaml
+  data:
+    redis:
+      host: localhost
+      port: 6379
+  cloud:
+    nacos:
+      discovery:
+        server-addr: localhost:8848
+        # 127.0.0.1 keeps service-to-service calls away from a macOS system proxy (see service-order).
+        ip: ${NACOS_DISCOVERY_IP:127.0.0.1}
+      config:
+        server-addr: localhost:8848
+    sentinel:
+      transport:
+        dashboard: localhost:8858
+        client-ip: ${SENTINEL_CLIENT_IP:}
+      eager: true
+
+atlas:
+  flash:
+    # Sentinel on "flashGrab": taps per second accepted from everyone together (the rest are told to tap
+    # again), and taps per second one customer may make.
+    grab-qps: 200
+    taps-per-second: 2
+    # A won cup is kept this long for its order; then it goes back to the pool.
+    claim-seconds: 120
+    zone: Asia/Shanghai
+    drops:
+      coconut:
+        sort: 1
+        name-en: Coconut Latte for ¥9.9
+        name-zh: 9.9元生椰拿铁
+        tagline-en: Our best seller at a third of the price. A few cups a day, one per customer.
+        tagline-zh: 人气第一的生椰拿铁，三折抢购。每天限量，每人一杯。
+        # Menu item 9, Coconut Latte (¥29), with its default options (Medium, iced, less sweet).
+        drink-id: 9
+        price: 9.90
+        cups: 50
+        daily-at: "15:00"
+        minutes: 30

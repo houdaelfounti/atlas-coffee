@@ -16,7 +16,7 @@ Do this about 15 minutes before, then do one dry run and reset again.
    today's date to `double-beans`, then Publish. service-promo logs `Events changed from Nacos Config`.
 3. **Fresh start of the services**, so the in-memory menu has 3 Lattes and no old orders:
    service-user (8071), a **second service-user on 8072**, service-promo, service-menu, service-order,
-   service-community, api-gateway. (service-promo keeps opened doors in memory, so restarting it closes
+   service-community, service-flash, api-gateway. (service-promo keeps opened doors in memory, so restarting it closes
    them again; service-community goes back to its seed posts.)
    Start service-order **without** any `--atlas.store.*` arguments, or the Nacos change in scene 8 does nothing.
 4. **Reset the shared data:**
@@ -36,6 +36,7 @@ Do this about 15 minutes before, then do one dry run and reset again.
      is kept per browser profile, so the barista cannot share alice's window.
    - Nacos console: Service Management > Service List. A second tab with `service-order.yaml` open in Edit.
    - Sentinel Dashboard (`sentinel` / `sentinel`): service-order > Real-time Monitoring.
+   - For scene 3g, a third Nacos tab with `service-flash.yaml` open in Edit, and the service-flash log.
    - IDE run windows (or terminals) with the **service-order** and **service-menu** logs visible.
    - A terminal at the repository root for `node scripts/demo.mjs ...`.
 7. Bigger fonts in the terminal and the browser, notifications off. Record with Cmd+Shift+5 (macOS).
@@ -52,6 +53,7 @@ Do this about 15 minutes before, then do one dry run and reset again.
 | 3d | — | Christmas event (swap with 3c, or show both if time allows) | 6th service, live calendar in Nacos, fail-closed menu |
 | 3e | — | Offers and combos (30 s; can replace 3d) | Pricing across services, best combination, full-price fallback |
 | 3f | — | Coffee spaces (40 s; can replace 3d or 3e) | 7th service, per-customer hot-parameter limit, reports and moderation |
+| 3g | — | **Flash drop, the special feature** (1 min 30 s; show it, cut 3d to 3f first) | 8th service, Redis Lua (atomic cups), Sentinel flow + hot-parameter rules on one resource, bulkhead, cups returned on timeout |
 | 4 | 5:00 | Gateway security | JWT, hidden internal endpoints |
 | 5 | 5:20 | Load balancing | LoadBalancer + Feign |
 | 6 | 5:40 | Concurrency | Atomic stock |
@@ -248,6 +250,42 @@ Optional, in scene 10: in `service-community.yaml` set `atlas.community.posts-pe
 Publish: the log shows `Sentinel rules reloaded from Nacos Config: communityPost <= 1 per customer per
 minute`; the second post in a minute is refused ("You can post once a minute").
 
+### 3g. Flash drop (1 min 30 s): the special feature
+
+The drop normally opens at 15:00. To open it during the recording:
+
+1. In the Nacos tab with `service-flash.yaml`, set `daily-at` to **one minute from now** (Shanghai time,
+   for example `"14:32"`) and `claim-seconds: 30`, then **Publish**. The service-flash log shows
+   `Flash drops changed from Nacos Config: ...`.
+2. Window A (alice), **Menu**: the ⚡ Flash Drop card, Coconut Latte for **¥9.90** with ¥29.00 crossed out,
+   counting down ("Starts in 00:48 · 50 cups at 14:32"). The countdown follows the server's clock.
+3. In the terminal, start the crowd. It waits for the opening by itself:
+   ```bash
+   node scripts/demo.mjs flash 300
+   ```
+4. At zero the card turns live ("Grab it for ¥9.90", cups bar). Click **Grab**: the crowd was faster, so
+   alice gets "Too late, every cup is gone" and the card says **"All 50 cups gone in 0.3 s"**. The terminal
+   shows the tally: 50 got a cup, the rest too late or turned away by the crowd rule, customer 900000
+   tapped 5 times and holds one cup, and the PASS lines (never more cups than there were, nobody twice).
+   service-flash logs `SOLD OUT 0.3 s after it opened` and `flashGrab: Sentinel turned away N tap(s) by
+   the crowd rule and M by the per-customer rule`.
+5. Keep talking for 30 s: the simulated customers never order, so service-flash logs
+   `50 unclaimed cup(s) back in the pool (not ordered within 30 s)` and the card is live again.
+   Click **Grab**: "You got one!", and the order page opens by itself: **Flash Drop −¥19.10**,
+   pay **¥9.90**, "pay within 5 minutes or the cup goes back". Click **Pay**: pickup code.
+6. Optional: Sentinel Dashboard > service-flash > Real-time Monitoring shows the passed and blocked
+   QPS of `flashGrab` at the moment of the opening.
+
+> Say: "This is our special feature, a flash sale. When the drop opens, hundreds of people tap in the same
+> second for 50 cups. Every tap is decided in Redis by one Lua script: does this customer have a cup, is
+> one left, take it. Redis runs a script on its own, so it is exactly 50 cups, never two for one person,
+> and the database only sees the 50 winners. Sentinel guards it twice: a flow rule for the whole crowd
+> and a hot-parameter rule per customer against auto-clickers. It is a separate service, a bulkhead:
+> the rush never slows the normal menu or payments. A cup that is not ordered, or an order cancelled or
+> not paid in 5 minutes, goes back to the crowd, exactly once."
+
+After the scene, set `daily-at` back to `"15:00"` and `claim-seconds: 120` (or run `nacos/publish.sh`).
+
 ### 4. Gateway security (20 s)
 
 ```bash
@@ -356,7 +394,8 @@ docker exec atlas-redis redis-cli flushall
 
 Restart service-menu, service-order, service-promo and service-community for a fresh menu, an empty
 order list, closed doors and the seed posts. Check the hours in Nacos, and run `nacos/publish.sh` to put `service-promo.yaml` back to the dates
-in git if you moved them.
+in git if you moved them (and `service-flash.yaml` back to 15:00). The flash drop's cups live in Redis, so
+`redis-cli flushall` also resets them.
 
 ## If something goes wrong
 
@@ -369,5 +408,8 @@ in git if you moved them.
 | No Christmas look, no holiday items | Today is outside the event dates: move `start` in `service-promo.yaml` (preparation step 2), or service-promo is not running |
 | No Study Session discount | It runs from 12:00; before noon its card says "Not available now". Set `from-hour` in `service-promo.yaml` (Nacos) for a morning recording |
 | The cart says offers cannot be checked | service-promo is not running, or not registered yet (wait a few seconds after starting it) |
+| No flash card on the menu | service-flash is not running or not registered yet; or `enabled: false` in `service-flash.yaml` |
+| The flash card says the drop has ended | Its 30 minutes are over: set `daily-at` a minute ahead again (a new time is a fresh run with all its cups) |
+| `demo.mjs flash` gets 401 | The script signs tokens with `JWT_SECRET`; run it with the same value as the gateway (or neither set) |
 | "This door cannot be opened today" | Each door opens only on its own day in Shanghai time; check today's door number on the banner |
 | service-order is missing in the Sentinel Dashboard, or shows no metrics | Restart service-order with `SENTINEL_CLIENT_IP=192.168.65.254` (README troubleshooting) |

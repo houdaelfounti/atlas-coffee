@@ -9,15 +9,19 @@
 //   node scripts/demo.mjs cache [drinkId]   AC-13  the same drink twice: database, then Redis
 //   node scripts/demo.mjs store             AC-18  opening hours as service-order currently sees them (Nacos Config)
 //   node scripts/demo.mjs spaces [posts]           one customer posts in a burst: Sentinel hot-parameter rule per customer
+//   node scripts/demo.mjs flash [customers]        a crowd taps the moment a flash drop opens: exactly N cups, one each
 //
 // Orders created by race, burst and breaker are cancelled at the end (stock comes back); add --keep to leave them.
 // Posts created by spaces are deleted at the end; add --keep to leave them.
+// flash uses simulated customers (ids 900000+, tokens signed with JWT_SECRET, default the dev secret) and never
+// orders: the cups they win go back to the pool after the claim time; add --give-back to return them at once.
 // Never pays and never uses a coupon, so the MySQL data (wallets, coupons) is not changed.
 //
 // Environment: ATLAS_API (default http://localhost:9000/api), ATLAS_USER / ATLAS_PASSWORD (default alice / 123456,
 // a seed demo account), REDIS_DB (default 0, the database service-menu caches in). Needs Node 18+.
 
 import { execFileSync } from 'node:child_process'
+import { createHmac } from 'node:crypto'
 
 const API = (process.env.ATLAS_API || 'http://localhost:9000/api').replace(/\/$/, '')
 const USER = process.env.ATLAS_USER || 'alice'
@@ -269,6 +273,91 @@ async function spaces() {
   }
 }
 
+// ---------------------------------------------------------------- flash drop
+
+/** A customer token as service-user would sign it (HS256), for simulated customers that have no account. */
+function customerToken(id) {
+  const secret = process.env.JWT_SECRET || 'dev-only-insecure-jwt-secret-change-me'
+  const part = (o) => Buffer.from(JSON.stringify(o)).toString('base64url')
+  const now = Math.floor(Date.now() / 1000)
+  const body = `${part({ alg: 'HS256' })}.${part({ uid: id, role: 'CUSTOMER', sub: `crowd${id}`, iat: now, exp: now + 3600 })}`
+  return `${body}.${createHmac('sha256', secret).update(body).digest('base64url')}`
+}
+
+function flashOutcome(r) {
+  if (r.code === 200) return r.data.result === 'WON' ? 'got a cup' : 'already has a cup'
+  if (r.code === 1023) return 'too late, sold out'
+  if (r.code === 429) return /One tap/.test(r.message) ? 'slowed down: per-customer rule' : 'turned away: crowd rule (tap again)'
+  if (r.code === 1022) return 'not live'
+  if (r.code === 401) return '401 (JWT_SECRET differs from the gateway\'s)'
+  return `${r.code} ${r.message}`
+}
+
+async function flash() {
+  const crowd = count(300)
+  const giveBack = args.includes('--give-back')
+  const watcher = customerToken(900000)
+  const list = await call('GET', '/flash/drops', { token: watcher })
+  if (list.code === 401) throw new Error('The gateway refused the simulated customers: run with the same JWT_SECRET as the gateway.')
+  if (list.code !== 200) {
+    throw new Error(`GET ${API}/flash/drops answered ${list.code} ${list.message}. Is service-flash running and registered in Nacos, ` +
+      'and is the gateway the current build (it needs the flash route)? A proxy in this terminal (http_proxy / NODE_USE_ENV_PROXY ' +
+      'without localhost in NO_PROXY) also sends localhost calls elsewhere.')
+  }
+  const offset = list.data[0] ? list.data[0].serverTime - Date.now() : 0
+  const soon = (d) => d.status === 'UPCOMING' && d.startsAt - (Date.now() + offset) < 5 * 60_000
+  let drop = list.data.find((d) => d.status === 'LIVE') ?? list.data.find(soon)
+  if (!drop) {
+    const next = list.data.map((d) => `${d.key} ${d.status.toLowerCase()}, next run ${new Date(d.nextStartsAt).toLocaleTimeString()}`)
+    console.log(`No flash drop is live or opens in the next 5 minutes (${next.join('; ') || 'none configured'}).`)
+    console.log('In the Nacos console, set atlas.flash.drops.<key>.daily-at in service-flash.yaml to a minute from now')
+    console.log('(HH:mm, Asia/Shanghai time) and Publish: the drop opens then, with a fresh set of cups.')
+    process.exit(1)
+  }
+  if (drop.status === 'UPCOMING') {
+    console.log(`${drop.name.en}: ${drop.cups} cups, opens at ${new Date(drop.startsAt - offset).toLocaleTimeString()}. Waiting...`)
+    while (drop.startsAt - (Date.now() + offset) > 0) {
+      const left = drop.startsAt - (Date.now() + offset)
+      if (left > 10_000) process.stdout.write(`  ${Math.ceil(left / 1000)} s\n`)
+      await sleep(Math.min(left, 10_000))
+    }
+  }
+  const before = (await call('GET', '/flash/drops', { token: watcher })).data.find((d) => d.key === drop.key)
+  console.log(`\n${crowd} customers tap "Grab" at the same moment, and customer 900000 taps 5 times (${before.cupsLeft} of ${before.cups} cups left):\n`)
+
+  const taps = []
+  for (let i = 1; i <= crowd; i++) taps.push({ id: 900000 + i, token: customerToken(900000 + i) })
+  for (let i = 0; i < 5; i++) taps.push({ id: 900000, token: watcher })
+  const started = performance.now()
+  const results = await Promise.all(taps.map((t) => call('POST', `/flash/${drop.key}/grab`, { token: t.token }).then((r) => ({ ...r, id: t.id }))))
+  const elapsed = Math.round(performance.now() - started)
+
+  const counts = new Map()
+  for (const r of results) counts.set(flashOutcome(r), (counts.get(flashOutcome(r)) ?? 0) + 1)
+  for (const [label, n] of counts) console.log(`  ${String(n).padStart(4)} x ${label}`)
+  const winners = results.filter((r) => r.code === 200 && r.data.result === 'WON')
+  const winnerIds = new Set(winners.map((r) => r.id))
+  const after = (await call('GET', '/flash/drops', { token: watcher })).data.find((d) => d.key === drop.key)
+  console.log(`\n  all ${taps.length} answers in ${elapsed} ms; ${after.cupsLeft} of ${after.cups} cups left${after.soldOutSeconds != null ? `, sold out ${after.soldOutSeconds} s after opening` : ''}`)
+  const passed = results.filter((r) => r.code === 200 || r.code === 1023).length
+  check(winners.length <= before.cupsLeft, `never more cups than there were (${winners.length} won, ${before.cupsLeft} left before)`)
+  check(winnerIds.size === winners.length, 'nobody got two cups')
+  check(before.cupsLeft - after.cupsLeft === winners.length, 'cups left went down by exactly the number won')
+  if (passed > before.cupsLeft) check(winners.length === before.cupsLeft, 'every cup went to someone (more customers got through than there were cups)')
+  check(results.filter((r) => r.id === 900000 && r.code === 200 && r.data.result === 'WON').length <= 1,
+    'customer 900000 tapped 5 times and holds at most one cup')
+  console.log('\nservice-flash logs "Flash ...: customer ... got a cup" and "SOLD OUT ... s after it opened", and every 5 s')
+  console.log('"flashGrab: Sentinel turned away ...". The Sentinel dashboard shows the blocked QPS on flashGrab.')
+
+  if (giveBack) {
+    await Promise.all(winners.map((r) => call('POST', `/flash/${drop.key}/give-back`, { token: customerToken(r.id) })))
+    console.log(`\nGave the ${winners.length} cup(s) back (--give-back).`)
+  } else if (winners.length) {
+    console.log(`\nThe simulated customers never order: their ${winners.length} cup(s) go back to the pool after the claim time`)
+    console.log('(log "unclaimed cup(s) back in the pool"), and real customers can grab them. --give-back returns them at once.')
+  }
+}
+
 const USAGE = `Usage: node scripts/demo.mjs <command> [count] [--keep]
 
   race [buyers=5]       parallel orders for the last Lattes: never oversold (AC-9)
@@ -278,12 +367,13 @@ const USAGE = `Usage: node scripts/demo.mjs <command> [count] [--keep]
   cache [drinkId=1]     first read from the database, second from Redis (AC-13)
   store                 opening hours from Nacos Config (AC-18)
   spaces [posts=5]      one customer posts in a burst: 3 a minute, then refused; others unaffected
+  flash [customers=300] a crowd taps when a flash drop opens: exactly N cups, one each, Sentinel limits
 
 Gateway: ${API} (set ATLAS_API to change), user: ${USER} (ATLAS_USER / ATLAS_PASSWORD)`
 
 const help = () => console.log(USAGE)
 
-const commands = { race, burst, breaker, lb, cache, store, spaces, help }
+const commands = { race, burst, breaker, lb, cache, store, spaces, flash, help }
 
 try {
   if (!commands[command]) {
