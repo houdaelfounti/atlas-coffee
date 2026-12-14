@@ -33,6 +33,7 @@ balancing, gateway, flow control, circuit breaking, caching) that can be seen wo
 - [Seed data](#seed-data)
 - [Menu, options and languages](#menu-options-and-languages)
 - [Assistant and support](#assistant-and-support)
+- [Wallet top-up](#wallet-top-up)
 - [Atlas Rewards](#atlas-rewards)
 - [Seasonal events](#seasonal-events)
 - [Offers and combos](#offers-and-combos)
@@ -89,7 +90,7 @@ error codes, JWT, cross-service DTOs), not a service.
 | Module | Role | Port | Owns |
 |---|---|---|---|
 | `api-gateway` | Single entry point | 9000 | Routing, JWT check, identity headers, CORS |
-| `service-user` | Provider | 8071, 8072 | Login (JWT), users, wallet, coupons, Atlas Rewards (members, beans) |
+| `service-user` | Provider | 8071, 8072 | Login (JWT), users, wallet and top-ups, coupons, Atlas Rewards (members, beans) |
 | `service-menu` | Provider | 8081 | Menu, options, prices, stock, Redis cache |
 | `service-order` | Orchestrator | 8091 | Order flow, pricing, payment, pickup code, lifecycle, timeout job |
 | `service-assistant` | Consumer | 8101 | Chat assistant (Qwen with a rule-based fallback), suggestions, support requests |
@@ -359,6 +360,28 @@ order?", opening hours, refund questions, and a **Support** tab for requests tha
 - **Privacy.** With Qwen switched on, the customer's message, their recent orders (items, status, time,
   no pickup codes) and the menu are sent to Alibaba Cloud. Nothing else leaves the system.
 
+## Wallet top-up
+
+Customers pay orders from a wallet, so it needs a way in. Tapping the balance in the header opens the
+**Wallet** page (充值), and an order that cannot be paid links straight to it with the amount it needs
+and a way back.
+
+- **Fixed amounts with a bonus**, in the style of Luckin: ¥50, ¥100 (+¥5), ¥200 (+¥15), ¥500 (+¥50).
+  Any other amount is refused (400), so the client cannot invent a top-up.
+- **A cap:** a wallet holds at most ¥2,000. The top-up is one conditional update
+  (`wallet_balance = wallet_balance + x WHERE wallet_balance + x <= 2000`), so two top-ups at the same
+  moment cannot pass the cap together; the page greys out the amounts that would not fit (1025 if one
+  is tried anyway).
+- **Never twice:** the page sends a request id per top-up; `t_wallet_topup` has a unique
+  `(user_id, request_id)`, written in the same local transaction as the balance, so a double click or a
+  retried request adds the money once and gets the first answer back.
+- **Customers only**, not frozen accounts (1001). Staff have no wallet page (403).
+- **No real payment:** this project has no payment provider, so confirming a top-up stands for a payment
+  made elsewhere (WeChat Pay or Alipay in a real store). The page says so.
+
+Amounts, bonuses and the cap are in `atlas.wallet.*` (service-user `application.yml`). The table is
+created at start-up like the Rewards tables (`db/wallet-schema.sql`).
+
 ## Atlas Rewards
 
 A free membership in the style of Starbucks Rewards. Customers join on the **Rewards** page; points are
@@ -536,6 +559,8 @@ call needs `Authorization: Bearer <token>`. The gateway turns the token into `X-
 | POST | `/user/login` | public | `{username, password}` → `{token, user}` |
 | GET | `/user/me` | any | Current user and wallet balance |
 | GET | `/coupon/my` | any | Current user's coupons |
+| GET | `/wallet` | customer | Balance, the top-up amounts (with bonus and whether each still fits under the cap) and the last 10 top-ups |
+| POST | `/wallet/top-up?amount=&requestId=` | customer, not frozen | Add one of the offered amounts plus its bonus; the same `requestId` again returns the first result (`repeated: true`) |
 | GET | `/rewards/me` | customer | Membership, beans, level, progress to Gold, catalogue, last 20 bean changes |
 | POST | `/rewards/join` | customer | Join Atlas Rewards (free, welcome beans once) |
 | POST | `/rewards/redeem/{code}?requestId=` | customer | Exchange beans for the reward's coupon; the same `requestId` again returns the first result |
@@ -621,6 +646,7 @@ real HTTP statuses.
 | 1022 | The flash drop is not on now (not started, or over for today) |
 | 1023 | All cups of the flash drop are gone |
 | 1024 | No cup reserved in this flash drop (never won, given back, expired, or already in another order) |
+| 1025 | Top-up would take the wallet above its cap (¥2,000) |
 
 ## Business rules and order lifecycle
 
@@ -660,6 +686,8 @@ real HTTP statuses.
 | BR-32 | A won cup is kept for 2 minutes, then goes back to the pool; the customer may give it back sooner |
 | BR-33 | A flash order holds exactly that cup at the drop price (recorded as a discount on the menu price), with no coupon or other offer, and must be paid within 5 minutes |
 | BR-34 | A cancelled, refunded or expired flash order returns its cup exactly once (retried if service-flash is down) |
+| BR-35 | A wallet is topped up only by the offered amounts (each with its bonus), by active customers, once per request id |
+| BR-36 | A wallet never holds more than ¥2,000; the cap is checked in the same update that adds the money |
 
 ```mermaid
 stateDiagram-v2
@@ -689,7 +717,7 @@ The front end notices by polling (every 4 s while an order is at the bar).
 
 ## Testing
 
-**Unit tests** (127 tests; all but 6 need no infrastructure):
+**Unit tests** (134 tests; all but 6 need no infrastructure):
 
 - `StockConcurrencyTest` fires 20 parallel deductions at the 3 remaining Lattes and checks that exactly
   3 succeed and stock ends at 0. It also covers multi-cup orders, options sharing one stock, an order
@@ -707,6 +735,10 @@ The front end notices by polling (every 4 s while an order is at the bar).
   by 10 parallel calls, Gold after 500 beans in 12 months and not from older orders, redeem creates a
   coupon that follows BR-05, a repeated request id spends once, and 6 parallel redeems with beans for
   2 create exactly 2 coupons.
+- service-user also has `WalletServiceTest` (7, H2): amount plus bonus, a repeated request id adds once
+  (also 6 parallel repeats), only the offered amounts, staff and frozen accounts refused, a top-up over
+  the cap refused without leaving a row, and 8 parallel top-ups near the cap where exactly the 4 that fit
+  succeed.
 - Christmas event: `EventCalendarTest` (6, no Spring: first and last day inclusive, days in the store's
   time zone, double-beans days, the seasonal menu, moving the dates moves the doors, an invalid event is
   skipped instead of stopping the service) and `AdventServiceTest` (9: today's door opens once and shows

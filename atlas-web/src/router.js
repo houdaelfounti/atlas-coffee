@@ -6,6 +6,7 @@ const routes = [
   { path: '/menu', component: () => import('./views/MenuView.vue'), meta: { role: 'CUSTOMER' } },
   { path: '/orders', component: () => import('./views/OrdersView.vue'), meta: { role: 'CUSTOMER' } },
   { path: '/orders/:orderNo', component: () => import('./views/OrderDetailView.vue'), props: true },
+  { path: '/wallet', component: () => import('./views/WalletView.vue'), meta: { role: 'CUSTOMER' } },
   { path: '/rewards', component: () => import('./views/RewardsView.vue'), meta: { role: 'CUSTOMER' } },
   { path: '/event', component: () => import('./views/EventView.vue'), meta: { role: 'CUSTOMER' } },
   // Coffee spaces: customers and staff (staff post with a badge and moderate).

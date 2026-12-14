@@ -108,9 +108,9 @@ function logout() {
       </nav>
 
       <div ref="accountEl" class="account">
-        <span v-if="!isBarista() && session.user" class="wallet" :title="t('nav.wallet')">
+        <RouterLink v-if="!isBarista() && session.user" to="/wallet" class="wallet wallet-link" :title="t('nav.topUp')">
           {{ money(session.user.walletBalance) }}
-        </span>
+        </RouterLink>
         <button
           ref="toggleEl"
           type="button"
@@ -129,10 +129,10 @@ function logout() {
             <small v-if="isBarista()" class="role">{{ t('nav.barista') }}</small>
             <small v-else class="role role-customer">{{ t('nav.customer') }}</small>
           </span>
-          <div v-if="!isBarista() && session.user" class="account-wallet">
+          <RouterLink v-if="!isBarista() && session.user" to="/wallet" class="account-wallet" @click="menuOpen = false">
             <span class="account-label">{{ t('nav.wallet') }}</span>
             <span class="wallet">{{ money(session.user.walletBalance) }}</span>
-          </div>
+          </RouterLink>
           <RouterLink v-if="!isBarista()" to="/rewards" class="account-rewards" @click="menuOpen = false">
             <span class="account-label">{{ t('nav.rewards') }}</span><span aria-hidden="true">›</span>
           </RouterLink>

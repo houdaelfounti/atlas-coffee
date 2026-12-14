@@ -226,8 +226,11 @@ async function refund() {
           <template #time><strong class="countdown">{{ payLeft }}</strong></template>
         </i18n-t>
         <p v-else class="muted">{{ t('order.payOver') }}</p>
-        <p v-if="lowBalance" class="notice notice-warn">
-          {{ t('order.lowBalance', { balance: money(session.user.walletBalance), amount: money(order.payAmount) }) }}
+        <p v-if="lowBalance" class="notice notice-warn low-balance">
+          <span>{{ t('order.lowBalance', { balance: money(session.user.walletBalance), amount: money(order.payAmount) }) }}</span>
+          <RouterLink :to="{ path: '/wallet', query: { back: `/orders/${order.orderNo}`, need: order.payAmount } }">
+            {{ t('order.topUp') }} ›
+          </RouterLink>
         </p>
         <div class="actions">
           <button class="btn btn-primary" :disabled="!!busy" @click="pay">

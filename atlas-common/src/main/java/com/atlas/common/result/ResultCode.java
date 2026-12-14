@@ -41,7 +41,8 @@ public enum ResultCode {
     POSTING_TOO_FAST(1021, "You are posting too fast, please wait a minute"),
     FLASH_NOT_LIVE(1022, "This flash drop is not on right now"),
     FLASH_SOLD_OUT(1023, "All cups in this flash drop are gone"),
-    FLASH_NO_CLAIM(1024, "You have no cup reserved in this flash drop");
+    FLASH_NO_CLAIM(1024, "You have no cup reserved in this flash drop"),
+    WALLET_LIMIT(1025, "Your wallet cannot hold that much");
 
     private final int code;
     private final String message;

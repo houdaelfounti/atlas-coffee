@@ -9,11 +9,12 @@ spring:
     url: jdbc:mysql://localhost:3307/atlas_user?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
     username: root
     password: root
-  # Atlas Rewards tables: created at every start if missing, so an existing MySQL volume needs no manual step.
+  # Atlas Rewards and wallet top-up tables: created at every start if missing, so an existing MySQL volume
+  # needs no manual step.
   sql:
     init:
       mode: always
-      schema-locations: classpath:db/rewards-schema.sql
+      schema-locations: classpath:db/rewards-schema.sql,classpath:db/wallet-schema.sql
       encoding: UTF-8
   cloud:
     nacos:
@@ -36,6 +37,20 @@ atlas:
     # The signing key is NOT configured here: it comes from the JWT_SECRET environment
     # variable (see JwtUtil). service-user and api-gateway must share the same value.
     expiration: 86400000
+  # Wallet top-ups (BR-35, BR-36). Only these amounts can be topped up; the bonus is added on top.
+  # There is no payment provider in this project: a top-up stands for a payment made elsewhere.
+  wallet:
+    max-balance: 2000.00
+    history-size: 10
+    options:
+      - amount: 50.00
+        bonus: 0
+      - amount: 100.00
+        bonus: 5.00
+      - amount: 200.00
+        bonus: 15.00
+      - amount: 500.00
+        bonus: 50.00
   # Atlas Rewards (BR-13 to BR-15). Beans: 1 per whole yuan paid on a picked-up order; Gold earns 20% more.
   rewards:
     welcome-bonus: 50

@@ -57,6 +57,13 @@ spring:
             - Path=/api/rewards/me,/api/rewards/join,/api/rewards/redeem/*
           filters:
             - StripPrefix=1
+        # The customer's wallet page and top-ups. /user/wallet/deduct|restore (payments, refunds) stay internal.
+        - id: wallet
+          uri: lb://service-user
+          predicates:
+            - Path=/api/wallet,/api/wallet/top-up
+          filters:
+            - StripPrefix=1
         # Seasonal events (today's event, the advent calendar) and the offers list.
         # /promo/internal/** (seasons, boost, offers quote) is not routed.
         - id: promo

@@ -5,6 +5,12 @@ export function money(value) {
   return `¥${n.toFixed(2)}`
 }
 
+/** Whole amounts without decimals ("¥50", "¥2,000"), others like money(): for prices people pick, not pay. */
+export function yuan(value) {
+  const n = Number(value ?? 0)
+  return Number.isInteger(n) ? `¥${n.toLocaleString('en-US')}` : money(n)
+}
+
 /** Surcharge of an option, e.g. "+¥4"; empty when it is free. */
 export function surcharge(value) {
   const n = Number(value ?? 0)

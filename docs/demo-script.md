@@ -29,6 +29,9 @@ Do this about 15 minutes before, then do one dry run and reset again.
    ```bash
    docker exec atlas-mysql mysql -uroot -proot atlas_user -e "DELETE FROM t_bean_ledger; DELETE FROM t_member; DELETE FROM t_coupon WHERE id > 3"
    ```
+   Without the reset, a demo account that runs low can be topped up on the **Wallet** page (tap the
+   balance in the header): ¥100 adds ¥105. The seed script does not clear `t_wallet_topup`, which is only
+   history; `DELETE FROM t_wallet_topup` empties it.
 5. **Front end:** `cd atlas-web && npm run dev`.
 6. **Windows to have open:**
    - Browser window A at http://localhost:5173: the customer (alice). Logged out.
