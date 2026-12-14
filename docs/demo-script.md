@@ -10,7 +10,7 @@ Do this about 15 minutes before, then do one dry run and reset again.
 
 1. **Infrastructure:** `docker compose up -d`, then `docker compose ps`: mysql, redis and nacos are `healthy`, sentinel is up.
 2. **Nacos config:** in the Nacos console, `service-order.yaml` has the hours you want to start with
-   (08 to 22 in the daytime; 0 to 24 if you record after 22:00 Shanghai time). If it is missing, run `nacos/publish.sh`.
+   (08 to 22 in the daytime; 0 to 24 if you record after 22:00 Shanghai time). If it is missing, run `backend/nacos/publish.sh`.
    For scene 3d, `service-promo.yaml` must put the recording day inside the Christmas event: if you
    record before Dec 14, set `start` to a few days before today (door N opens on start + N − 1) and add
    today's date to `double-beans`, then Publish. service-promo logs `Events changed from Nacos Config`.
@@ -22,7 +22,7 @@ Do this about 15 minutes before, then do one dry run and reset again.
 4. **Reset the shared data:**
    ```bash
    docker exec atlas-redis redis-cli flushall
-   docker exec -i atlas-mysql mysql -uroot -proot atlas_user < db/init/03-atlas-user-seed.sql
+   docker exec -i atlas-mysql mysql -uroot -proot atlas_user < sql/mysql/03-atlas-user-seed.sql
    ```
    The seed script resets wallets (alice 200) and coupons (WELCOME10 unused). To show joining Atlas
    Rewards from scratch, also remove memberships, bean history and coupons created by rewards:
@@ -32,7 +32,7 @@ Do this about 15 minutes before, then do one dry run and reset again.
    Without the reset, a demo account that runs low can be topped up on the **Wallet** page (tap the
    balance in the header): ¥100 adds ¥105. The seed script does not clear `t_wallet_topup`, which is only
    history; `DELETE FROM t_wallet_topup` empties it.
-5. **Front end:** `cd atlas-web && npm run dev`.
+5. **Front end:** `cd frontend && npm run dev`.
 6. **Windows to have open:**
    - Browser window A at http://localhost:5173: the customer (alice). Logged out.
    - A **private window** (or another browser) B at http://localhost:5173: the barista. The login
@@ -287,7 +287,7 @@ The drop normally opens at 15:00. To open it during the recording:
 > the rush never slows the normal menu or payments. A cup that is not ordered, or an order cancelled or
 > not paid in 5 minutes, goes back to the crowd, exactly once."
 
-After the scene, set `daily-at` back to `"15:00"` and `claim-seconds: 120` (or run `nacos/publish.sh`).
+After the scene, set `daily-at` back to `"15:00"` and `claim-seconds: 120` (or run `backend/nacos/publish.sh`).
 
 ### 4. Gateway security (20 s)
 
@@ -391,12 +391,12 @@ counts the last 10 seconds, and the successful burst orders would keep the error
 ## After recording
 
 ```bash
-docker exec -i atlas-mysql mysql -uroot -proot atlas_user < db/init/03-atlas-user-seed.sql
+docker exec -i atlas-mysql mysql -uroot -proot atlas_user < sql/mysql/03-atlas-user-seed.sql
 docker exec atlas-redis redis-cli flushall
 ```
 
 Restart service-menu, service-order, service-promo and service-community for a fresh menu, an empty
-order list, closed doors and the seed posts. Check the hours in Nacos, and run `nacos/publish.sh` to put `service-promo.yaml` back to the dates
+order list, closed doors and the seed posts. Check the hours in Nacos, and run `backend/nacos/publish.sh` to put `service-promo.yaml` back to the dates
 in git if you moved them (and `service-flash.yaml` back to 15:00). The flash drop's cups live in Redis, so
 `redis-cli flushall` also resets them.
 

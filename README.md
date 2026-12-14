@@ -24,6 +24,15 @@ not CRUD: one order crosses four services, passes a dozen business rules, change
 and comes back as one aggregated object, under service governance (registry, config center, load
 balancing, gateway, flow control, circuit breaking, caching) that can be seen working.
 
+| Folder | What is in it |
+|---|---|
+| [`frontend/`](frontend) | Vue 3 front end |
+| [`backend/`](backend) | 7 services, the API gateway and the shared library (Spring Cloud Alibaba, Maven) |
+| [`sql/`](sql) | All database scripts |
+| [`PPT/`](PPT) | Defense slides, PowerPoint and PDF |
+
+[Getting started](#getting-started) explains how to run it.
+
 ## Contents
 
 - [Architecture](#architecture)
@@ -51,7 +60,7 @@ balancing, gateway, flow control, circuit breaking, caching) that can be seen wo
 
 ```mermaid
 flowchart TB
-    web["atlas-web<br/>Vue 3 · :5173"] -->|"REST + JWT"| gw["api-gateway :9000<br/>routing · JWT check · CORS"]
+    web["frontend<br/>Vue 3 · :5173"] -->|"REST + JWT"| gw["api-gateway :9000<br/>routing · JWT check · CORS"]
     gw -->|lb://service-user| user["service-user<br/>:8071 (+ :8072)"]
     gw -->|lb://service-menu| menu["service-menu<br/>:8081"]
     gw -->|lb://service-order| order["service-order<br/>:8091 · Sentinel"]
@@ -98,7 +107,7 @@ error codes, JWT, cross-service DTOs), not a service.
 | `service-community` | Provider and consumer | 8121 | Coffee spaces: members, posts with drink cards, comments, likes, reports, moderation |
 | `service-flash` | Provider | 8131 | Flash drops: daily windows, cups and who won them (in Redis), per-customer and crowd limits |
 | `atlas-common` | Library | | `Result`, `ResultCode`, `BizException`, `JwtUtil`, DTOs |
-| `atlas-web` | Front end | 5173 | Customer pages and the barista queue |
+| `frontend` | Front end | 5173 | Customer pages and the barista queue |
 
 Design rules the code follows:
 
@@ -181,19 +190,21 @@ The Spring versions are fixed by the course.
 ```bash
 docker compose up -d
 docker compose ps        # wait until mysql, redis and nacos are "healthy" (Nacos takes about a minute)
-nacos/publish.sh         # once: publishes nacos/*.yaml (service-order, -assistant, -promo, -community, -flash) to Nacos Config
+backend/nacos/publish.sh # once: publishes backend/nacos/*.yaml (service-order, -assistant, -promo, -community, -flash) to Nacos Config
 ```
 
-The MySQL schema and seed data in `db/init` are loaded when the volume is first created.
+The MySQL schema and seed data in `sql/mysql` are loaded when the volume is first created. The other
+services create their tables themselves when they start (see [`sql/README.md`](sql/README.md)).
 `docker compose down -v` wipes all volumes (MySQL and Nacos) and starts over; publish the Nacos config again afterwards.
 
 **2. Build** (runs the unit tests too; they need no infrastructure):
 
 ```bash
+cd backend
 mvn clean install
 ```
 
-**3. Start the services**, each in its own terminal, in this order (or run each `*Application` class from the IDE):
+**3. Start the services**, each in its own terminal in `backend/`, in this order (or run each `*Application` class from the IDE):
 
 ```bash
 java -jar service-user/target/service-user-1.0-SNAPSHOT.jar
@@ -220,10 +231,10 @@ Optional second service-user instance for the load-balancing demo:
 java -jar service-user/target/service-user-1.0-SNAPSHOT.jar --server.port=8072
 ```
 
-**4. Front end:**
+**4. Front end**, in a new terminal from the project folder:
 
 ```bash
-cd atlas-web
+cd frontend
 npm install
 npm run dev              # http://localhost:5173 (must be exactly this origin: the gateway's CORS allows only it)
 ```
@@ -277,7 +288,7 @@ All passwords are `123456`.
 The menu has 48 items in seven categories (Signatures, Classic coffee, Fruity coffee, Tea & matcha,
 Non-coffee, Little ones, Bakery), plus four Christmas items (ids 26 to 29: Gingerbread Latte, Peppermint Mocha,
 Chestnut Praline Latte, Christmas Stollen) in a seventh category, Seasonal specials, shown only while the
-Christmas event runs. All of them are in `service-menu/src/main/resources/data.sql`. The ones the demos
+Christmas event runs. All of them are in `sql/service-menu/data.sql`. The ones the demos
 and tests rely on:
 
 | Item | Id | Base price | Stock | Note |
@@ -429,7 +440,7 @@ volume needs no migration step.
   order, so an order paid on Dec 24 and picked up on Dec 26 still gets double, and the cart shows the
   doubled number before checkout.
 
-Everything is in `atlas.promo.events.*` (service-promo `application.yml`); `nacos/service-promo.yaml`
+Everything is in `atlas.promo.events.*` (service-promo `application.yml`); `backend/nacos/service-promo.yaml`
 overrides the dates live. To demo it in any month, move `start` back so today falls inside and add
 today to `double-beans`. With service-promo stopped, the app is simply out of season: regular menu,
 normal beans, no theme.
@@ -462,7 +473,7 @@ with the app, inspired by what coffee chains do for the moments people order in:
   order never leaves a coupon behind. Only members get it; if service-user is down, `RewardsRetryJob`
   tries again.
 - **Everything is configuration.** Offers and their item groups (by category or item id) are
-  `atlas.promo.offers.*` and `atlas.promo.item-groups.*` in service-promo; `nacos/service-promo.yaml`
+  `atlas.promo.offers.*` and `atlas.promo.item-groups.*` in service-promo; `backend/nacos/service-promo.yaml`
   changes an amount, the hours or switches an offer off live. A broken offer (for example an unknown item
   group) is logged once and skipped; the others keep working.
 - **If service-promo is down**, orders go through at full price: the cart says offers cannot be checked,
@@ -504,7 +515,7 @@ exchange apps but around coffee. Four spaces ship with the app:
   page with the reasons, and either keep the post (it is not hidden by reports again) or hide it with a
   note for the author. Staff can hide any post directly. Authors and staff can delete posts and comments.
 - **Configuration, again.** The spaces themselves (names and descriptions in both languages, colour, set,
-  suggested drinks) are `atlas.community.spaces.*` in service-community; `nacos/service-community.yaml`
+  suggested drinks) are `atlas.community.spaces.*` in service-community; `backend/nacos/service-community.yaml`
   switches a space off and on live (its posts come back with it) and sets the limits and the report
   threshold.
 - **New posts without push.** A space's feed checks for new posts every 30 s and offers them at the top
@@ -543,7 +554,7 @@ drop that ships: **Coconut Latte for ¥9.9** (usually ¥29), 50 cups, every day 
   the flash card disappears and the rest of the app carries on. If Redis is down, grabbing pauses (fail
   closed: without Redis nobody can be sure the cups are counted right).
 - **Configuration only.** Drops are `atlas.flash.drops.<key>` (item, options, price, cups, daily time and
-  length, names in both languages); `nacos/service-flash.yaml` changes them live. Moving `daily-at` starts
+  length, names in both languages); `backend/nacos/service-flash.yaml` changes them live. Moving `daily-at` starts
   a fresh run with all its cups, which is how the demo opens a drop a minute from now.
 - **Everyone sees the same countdown.** Every answer carries the server's time, and the page counts down
   against that rather than the phone's clock, so the button goes live for everyone at the same moment.
@@ -781,6 +792,7 @@ The front end notices by polling (every 4 s while an order is at the bar).
   while a normal one does not.
 
 ```bash
+cd backend
 mvn -pl service-menu,service-order,service-assistant,service-user,service-promo,service-community,service-flash -am test
 ```
 
@@ -886,7 +898,7 @@ to expect.
 | Feign calls time out on macOS | The JDK copies the system proxy (Clash and similar). Services register as `127.0.0.1` (`NACOS_DISCOVERY_IP`) to avoid it |
 | service-order does not appear in the Sentinel Dashboard, or shows no metrics | The dashboard needs an IP it can call back. Set `SENTINEL_CLIENT_IP=192.168.65.254` (Docker Desktop's host address) |
 | Browser shows CORS errors | Open the front end at exactly `http://localhost:5173` (not `127.0.0.1`), and make sure the gateway runs |
-| `db/init` changes are not applied | The scripts run only when the MySQL volume is created: `docker compose down -v && docker compose up -d`. This also empties Nacos, so run `nacos/publish.sh` again |
+| `sql/mysql` changes are not applied | The scripts run only when the MySQL volume is created: `docker compose down -v && docker compose up -d`. This also empties Nacos, so run `backend/nacos/publish.sh` again |
 | Port 9000 or 5173 already in use | Stop the other process; the front end fails instead of moving to another port because CORS allows only 5173 |
 | `java -jar` fails with `UnsupportedClassVersionError` | The terminal's `java` is older than 17 |
 | Nacos is slow to start on Apple Silicon | The image is amd64-only and runs under emulation; wait for `healthy` |
@@ -894,21 +906,23 @@ to expect.
 ## Project structure
 
 ```
-atlas-cloud/
-├── pom.xml                  parent: module list and all versions
-├── docker-compose.yml       MySQL, Redis, Nacos, Sentinel Dashboard
-├── db/init/                 MySQL schema and seed data for service-user
-├── nacos/                   service-order, -assistant, -promo, -community and -flash .yaml (Nacos Config) and publish.sh
-├── atlas-common/            shared library: Result, ResultCode, BizException, JwtUtil, DTOs
-├── service-user/            login, users, wallet, coupons, Atlas Rewards (MySQL)
-├── service-menu/            menu, options, prices, stock, Redis cache (H2)
-├── service-order/           order flow, Feign clients + fallbacks, Sentinel rules, lifecycle, timeout job (H2)
-├── service-assistant/       chat assistant (Qwen + rules), recommender, support requests (H2)
-├── service-promo/           seasonal event calendar, advent doors, double-beans days, offers (H2)
-├── service-community/       coffee spaces: posts, drink cards, comments, likes, reports, moderation (H2)
-├── service-flash/           flash drops: daily windows, cups and winners in Redis (Lua), Sentinel limits
-├── api-gateway/             routes, JWT filter, CORS
-├── atlas-web/               Vue 3 front end, English and 简体中文
+atlas-coffee/
+├── frontend/                Vue 3 front end, English and 简体中文
+├── backend/                 Spring Cloud Alibaba services (Maven multi-module)
+│   ├── pom.xml              parent: module list and all versions
+│   ├── atlas-common/        shared library: Result, ResultCode, BizException, JwtUtil, DTOs
+│   ├── api-gateway/         routes, JWT filter, CORS
+│   ├── service-user/        login, users, wallet, coupons, Atlas Rewards (MySQL)
+│   ├── service-menu/        menu, options, prices, stock, Redis cache (H2)
+│   ├── service-order/       order flow, Feign clients + fallbacks, Sentinel rules, lifecycle, timeout job (H2)
+│   ├── service-assistant/   chat assistant (Qwen + rules), recommender, support requests (H2)
+│   ├── service-promo/       seasonal event calendar, advent doors, double-beans days, offers (H2)
+│   ├── service-community/   coffee spaces: posts, drink cards, comments, likes, reports, moderation (H2)
+│   ├── service-flash/       flash drops: daily windows, cups and winners in Redis (Lua), Sentinel limits
+│   └── nacos/               settings of five services for Nacos Config, and publish.sh
+├── sql/                     all database scripts: mysql/ and one folder per service
+├── PPT/                     defense slides (PowerPoint and PDF)
+├── docs/                    demo script, defense outline
 ├── scripts/demo.mjs         end-to-end demo and test driver
-└── docs/                    demo script, defense outline
+└── docker-compose.yml       MySQL, Redis, Nacos, Sentinel Dashboard
 ```
