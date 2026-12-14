@@ -30,8 +30,8 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
   guarded by two Sentinel rules, in a service of its own.
 - The brief asked for more than CRUD: one request crosses services, checks rules, changes state and
   returns an aggregated object. Here that is `POST /order/place`.
-- By the numbers: 8 services + gateway + Vue front end, 36 business rules, 19 acceptance tests,
-  9 governance capabilities, 134 unit tests, about 15,000 lines of Java (tests included) and 6,500 of Vue,
+- By the numbers: 7 services + gateway + Vue front end, 36 business rules, 19 acceptance tests,
+  9 governance capabilities, 134 unit tests, about 15,700 lines of Java (tests included) and 6,900 of Vue,
   JavaScript and CSS.
 
 ### 3. Architecture and service split

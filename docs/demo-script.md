@@ -135,7 +135,7 @@ Window B:
 ### 3b. Assistant and support (45 s)
 
 Before recording: start service-assistant too (with `DASHSCOPE_API_KEY` for Qwen, or without it for
-basic mode; the header of the chat says which). Nacos shows **5 services**.
+basic mode; the header of the chat says which). Nacos shows **8 services** (7 + the gateway).
 
 Window A (alice, after scene 3):
 
