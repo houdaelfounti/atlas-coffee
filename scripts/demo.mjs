@@ -8,8 +8,10 @@
 //   node scripts/demo.mjs lb [calls]        AC-12  service-order -> service-user through the load balancer: ports alternate
 //   node scripts/demo.mjs cache [drinkId]   AC-13  the same drink twice: database, then Redis
 //   node scripts/demo.mjs store             AC-18  opening hours as service-order currently sees them (Nacos Config)
+//   node scripts/demo.mjs spaces [posts]           one customer posts in a burst: Sentinel hot-parameter rule per customer
 //
 // Orders created by race, burst and breaker are cancelled at the end (stock comes back); add --keep to leave them.
+// Posts created by spaces are deleted at the end; add --keep to leave them.
 // Never pays and never uses a coupon, so the MySQL data (wallets, coupons) is not changed.
 //
 // Environment: ATLAS_API (default http://localhost:9000/api), ATLAS_USER / ATLAS_PASSWORD (default alice / 123456,
@@ -57,9 +59,9 @@ async function call(method, path, { token, body } = {}) {
   }
 }
 
-async function login() {
-  const r = await call('POST', '/user/login', { body: { username: USER, password: PASSWORD } })
-  if (r.code !== 200) throw new Error(`Login as ${USER} failed: ${r.message}`)
+async function login(username = USER, password = PASSWORD) {
+  const r = await call('POST', '/user/login', { body: { username, password } })
+  if (r.code !== 200) throw new Error(`Login as ${username} failed: ${r.message}`)
   return r.data.token
 }
 
@@ -234,6 +236,39 @@ async function store() {
   console.log('Edit atlas.store.* in service-order.yaml in the Nacos console, Publish, and run this again: no restart needed.')
 }
 
+async function spaces() {
+  const posts = count(5)
+  const space = 'tea'
+  const [token, other] = await Promise.all([login(), login('bob', '123456')])
+  const before = await call('GET', `/community/spaces/${space}`, { token: other })
+  if (before.code !== 200) throw new Error(`Cannot open the ${space} space: ${before.message}. Is service-community running?`)
+  await Promise.all([
+    call('POST', `/community/spaces/${space}/join`, { token }),
+    call('POST', `/community/spaces/${space}/join`, { token: other }),
+  ])
+  console.log(`${USER} posts ${posts} times in a row in "${before.data.name.en}" (Sentinel hot-parameter rule, counted per customer):\n`)
+  const mine = []
+  for (let i = 1; i <= posts; i++) {
+    const r = await call('POST', `/community/spaces/${space}/posts`, { token, body: { text: `Demo post ${i} from ${USER}` } })
+    if (r.code === 200) mine.push([token, r.data.id])
+    const label = r.code === 200 ? `published (post ${r.data.id})` : r.code === 1021 ? `refused: ${r.message}` : `${r.code} ${r.message}`
+    console.log(`  #${i}  ${String(r.ms).padStart(4)} ms  ${label}`)
+  }
+  const bob = await call('POST', `/community/spaces/${space}/posts`, { token: other, body: { text: 'Demo post from bob' } })
+  if (bob.code === 200) mine.push([other, bob.data.id])
+  console.log(`\n  bob, right after:  ${bob.code === 200 ? 'published: other customers are not slowed down' : `${bob.code} ${bob.message}`}`)
+  check(mine.length >= 1 && bob.code === 200, 'the limit applies to one customer, not to everyone')
+  console.log('\nservice-community logs "communityPost blocked for user ... by Sentinel hot-parameter rule".')
+  console.log('Change posts-per-minute in service-community.yaml in Nacos, Publish, and run this again (wait a minute first).')
+  if (keep) {
+    console.log(`\nKept ${mine.length} post(s) (--keep).`)
+  } else {
+    await Promise.all(mine.map(([t, id]) => call('POST', `/community/posts/${id}/delete`, { token: t })))
+    if (!before.data.joined) await call('POST', `/community/spaces/${space}/leave`, { token: other })
+    console.log(`\nDeleted the ${mine.length} demo post(s) again.`)
+  }
+}
+
 const USAGE = `Usage: node scripts/demo.mjs <command> [count] [--keep]
 
   race [buyers=5]       parallel orders for the last Lattes: never oversold (AC-9)
@@ -242,12 +277,13 @@ const USAGE = `Usage: node scripts/demo.mjs <command> [count] [--keep]
   lb [calls=6]          service-user ports alternate through the load balancer (AC-12)
   cache [drinkId=1]     first read from the database, second from Redis (AC-13)
   store                 opening hours from Nacos Config (AC-18)
+  spaces [posts=5]      one customer posts in a burst: 3 a minute, then refused; others unaffected
 
 Gateway: ${API} (set ATLAS_API to change), user: ${USER} (ATLAS_USER / ATLAS_PASSWORD)`
 
 const help = () => console.log(USAGE)
 
-const commands = { race, burst, breaker, lb, cache, store, help }
+const commands = { race, burst, breaker, lb, cache, store, spaces, help }
 
 try {
   if (!commands[command]) {

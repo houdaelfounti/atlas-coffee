@@ -14,7 +14,7 @@ import { beansFor, loadRewards, rewards } from '../rewards'
 import { boostToday, loadEvent } from '../events'
 import EventBanner from '../components/EventBanner.vue'
 import OfferStrip from '../components/OfferStrip.vue'
-import { benefitOf, loadOffers, offers } from '../offers'
+import { benefitOf, loadOffers, offerByCode, offers } from '../offers'
 
 // BR-03, also enforced by the order service: per item (all options together) and per order.
 const MAX_PER_ITEM = 10
@@ -62,6 +62,7 @@ async function load() {
   await nextTick()
   observeSections()
   openFromQuery()
+  openOfferFromQuery()
 }
 
 onMounted(load)
@@ -89,6 +90,22 @@ function openFromQuery() {
 }
 
 watch(() => route.query.drink, openFromQuery)
+
+/** /menu?offer=STUDY (from a coffee space): put that offer's set in the cart, like "Add the set". */
+async function openOfferFromQuery() {
+  const code = route.query.offer
+  if (!code || loading.value || loadError.value) return
+  router.replace({ query: {} })
+  await loadOffers()
+  const offer = offerByCode(String(code))
+  if (!offer || !offer.availableNow || !offer.suggestion?.length) {
+    toast(t('offers.notAvailableNow'), 'warn')
+    return
+  }
+  addSet(offer)
+}
+
+watch(() => route.query.offer, openOfferFromQuery)
 
 const groups = computed(() => indexGroups(menu.value.optionGroups))
 

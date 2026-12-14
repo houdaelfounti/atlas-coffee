@@ -86,3 +86,20 @@ export function calendarDay(isoDate, locale) {
   const [y, m, d] = String(isoDate).split('-').map(Number)
   return new Date(y, m - 1, d).toLocaleDateString(locale, { month: 'short', day: 'numeric' })
 }
+
+/** "3 hours ago" / "3小时前" in the current language; "just now" under a minute. */
+export function ago(value, now = Date.now()) {
+  const d = toDate(value)
+  if (!d) return ''
+  const seconds = Math.round((d.getTime() - now) / 1000)
+  const rtf = new Intl.RelativeTimeFormat(localeTag(), { numeric: 'auto' })
+  const steps = [
+    ['day', 86400],
+    ['hour', 3600],
+    ['minute', 60],
+  ]
+  for (const [unit, size] of steps) {
+    if (Math.abs(seconds) >= size) return rtf.format(Math.round(seconds / size), unit)
+  }
+  return rtf.format(0, 'second')
+}

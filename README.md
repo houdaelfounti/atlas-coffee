@@ -10,8 +10,12 @@ pick up and exchange them for coupons and free drinks. Seasonal events change th
 Christmas a festive theme, four holiday items on the menu, an advent calendar with a gift behind each
 day's door, and double-beans days. Combo offers (a study set, a family table, a free Babyccino for
 toddlers, a coupon for bringing a friend) apply by themselves, always in the combination that saves the
-customer most, and the cart says what to add to get the next one. Baristas work through a live queue, answer support requests, and hand
-drinks over against the customer's code. The front end is in English and 简体中文.
+customer most, and the cart says what to add to get the next one. **Coffee spaces** bring people who
+like the same drinks together (a study club, families with little ones, latte-art fans, tea lovers): each
+space has its own set and suggestions and a members' feed where people share the drink they order,
+exactly as they order it, so anyone can order the same with one tap. Baristas work through a live queue,
+answer support requests, post tips in the spaces and look after reported posts, and hand drinks over
+against the customer's code. The front end is in English and 简体中文.
 
 Built as the capstone project for the course *Architecture-Based Software Development*. The goal is
 not CRUD: one order crosses four services, passes a dozen business rules, changes state in three of them
@@ -30,6 +34,7 @@ balancing, gateway, flow control, circuit breaking, caching) that can be seen wo
 - [Atlas Rewards](#atlas-rewards)
 - [Seasonal events](#seasonal-events)
 - [Offers and combos](#offers-and-combos)
+- [Coffee spaces](#coffee-spaces)
 - [API](#api)
 - [Business rules and order lifecycle](#business-rules-and-order-lifecycle)
 - [Testing](#testing)
@@ -48,6 +53,7 @@ flowchart TB
     gw -->|lb://service-order| order["service-order<br/>:8091 · Sentinel"]
     gw -->|lb://service-assistant| assistant["service-assistant<br/>:8101 · Sentinel"]
     gw -->|lb://service-promo| promo["service-promo<br/>:8111 · events · offers"]
+    gw -->|lb://service-community| community["service-community<br/>:8121 · spaces · Sentinel"]
     order -->|"OpenFeign + LoadBalancer"| user
     order -->|"OpenFeign + LoadBalancer"| menu
     assistant -->|"OpenFeign: catalog"| menu
@@ -58,16 +64,19 @@ flowchart TB
     menu -.->|"OpenFeign: seasons (cached 30 s)"| promo
     order -.->|"OpenFeign: offers at checkout, bean boost at payment"| promo
     promo -->|"OpenFeign: door gifts"| user
+    community -->|"OpenFeign: author, frozen check"| user
+    community -->|"OpenFeign: drink cards priced"| menu
     user --> mysql[("MySQL 8<br/>users · wallets · coupons · beans")]
     menu --> h2m[("H2<br/>menu · options · stock")]
     menu --> redis[("Redis 7<br/>menu cache")]
     order --> h2o[("H2<br/>orders")]
     assistant --> h2a[("H2<br/>support requests")]
     promo --> h2p[("H2<br/>opened advent doors")]
+    community --> h2c[("H2<br/>posts · comments · likes · reports")]
 ```
 
-All services register in **Nacos** (registry). service-order, service-assistant and service-promo also read live
-settings from Nacos Config and report to the **Sentinel Dashboard**. `atlas-common` is a shared library (result envelope,
+All services register in **Nacos** (registry). service-order, service-assistant, service-promo and service-community
+also read live settings from Nacos Config; service-order, service-assistant and service-community report to the **Sentinel Dashboard**. `atlas-common` is a shared library (result envelope,
 error codes, JWT, cross-service DTOs), not a service.
 
 | Module | Role | Port | Owns |
@@ -78,6 +87,7 @@ error codes, JWT, cross-service DTOs), not a service.
 | `service-order` | Orchestrator | 8091 | Order flow, pricing, payment, pickup code, lifecycle, timeout job |
 | `service-assistant` | Consumer | 8101 | Chat assistant (Qwen with a rule-based fallback), suggestions, support requests |
 | `service-promo` | Provider and consumer | 8111 | Seasonal event calendar, advent doors, double-beans days, offers and combos |
+| `service-community` | Provider and consumer | 8121 | Coffee spaces: members, posts with drink cards, comments, likes, reports, moderation |
 | `atlas-common` | Library | | `Result`, `ResultCode`, `BizException`, `JwtUtil`, DTOs |
 | `atlas-web` | Front end | 5173 | Customer pages and the barista queue |
 
@@ -118,15 +128,16 @@ sequenceDiagram
 
 | Capability | How | Where to see it |
 |---|---|---|
-| Registry and discovery | Nacos; every service registers under its module name | Nacos console > Service list: 6 services, service-user with 2 instances |
-| Config center, live refresh | Nacos Config `service-order.yaml`: opening hours, the order QPS limit and the prep time per item. `service-assistant.yaml`: model on/off, model name, chat limit. `service-promo.yaml`: event dates, double-beans days and offers (amount, hours, on/off) | Edit and publish in the console: service-order logs `Store hours changed from Nacos Config`, `Sentinel rules reloaded`, `Prep time changed from Nacos Config`; the customer's wait estimate follows. Switching the model off makes the chat answer with rules at once. Changing the Christmas dates switches the theme, the holiday menu and the doors on or off (`Events changed from Nacos Config`); changing an offer's amount or hours applies to the next cart (`Offers changed from Nacos Config`); no restart |
+| Registry and discovery | Nacos; every service registers under its module name | Nacos console > Service list: 7 services, service-user with 2 instances |
+| Config center, live refresh | Nacos Config `service-order.yaml`: opening hours, the order QPS limit and the prep time per item. `service-assistant.yaml`: model on/off, model name, chat limit. `service-promo.yaml`: event dates, double-beans days and offers (amount, hours, on/off). `service-community.yaml`: posts and comments per minute, the report threshold, a space on or off | Edit and publish in the console: service-order logs `Store hours changed from Nacos Config`, `Sentinel rules reloaded`, `Prep time changed from Nacos Config`; the customer's wait estimate follows. Switching the model off makes the chat answer with rules at once. Changing the Christmas dates switches the theme, the holiday menu and the doors on or off (`Events changed from Nacos Config`); changing an offer's amount or hours applies to the next cart (`Offers changed from Nacos Config`); a new posting limit applies at once (`Sentinel rules reloaded from Nacos Config: communityPost <= N per customer per minute`); no restart |
 | Load balancing | Spring Cloud LoadBalancer (round robin) behind OpenFeign and the gateway's `lb://` routes | `GET /api/order/lb/port`: the service-user port alternates 8071 / 8072 |
 | API gateway | Spring Cloud Gateway: public routes only, JWT check, strips client-sent identity headers, CORS | No token: HTTP 401; internal endpoints such as `/api/menu/stock/deduct`: 404 |
 | Flow control | Sentinel flow rules on `placeOrder` (5 QPS) and on chat messages, `assistantChat` (5 QPS: the model costs money per call) | A burst of orders: "The store is busy" (code 429); dashboard shows blocked QPS |
+| Hot-parameter flow control (per customer) | Sentinel `ParamFlowRule` on `communityPost` (3 a minute) and `communityComment` (6 a minute), counted per user id: one customer posting in a loop is stopped without slowing anyone else down. A plain QPS rule would block every customer together | `node scripts/demo.mjs spaces`: posts 1 to 3 published, 4 and 5 refused with code 1021 "You can post 3 times a minute", bob right after still posts; log `communityPost blocked for user 1 by Sentinel hot-parameter rule` |
 | Circuit breaking and fallback | Sentinel degrade rules on the menu-price and user-lookup Feign calls (error ratio > 50 % of at least 3 calls in 10 s, open 10 s); Feign fallback factories. A degrade rule on the language-model call, `assistantLlm` (open 30 s), with the rule-based assistant as fallback | Stop service-menu: 3 × "unavailable", then "(circuit open)" without calling it; recovers after restart. Model unreachable: the chat answers with rules ("basic answers"), then logs `circuit breaker OPEN, model call skipped` |
 | Caching | Spring Cache on Redis for the menu (`menu::drinks`, `menu::<id>`, TTL 10 min), cleared on every stock change; a cache read error counts as a miss, so the menu works without Redis | First read logs `Cache miss: loading drink 1`, the next one does not; `redis-cli ttl menu::1` |
 | Compensation | Reverse-order undo of stock and coupon, guarded by a conditional status update so nothing is restored twice | Cancel the same order 5 times in parallel: stock restored once |
-| Graceful degradation | service-promo is optional: service-menu fails closed (holiday items hidden and refused while it cannot ask), service-order prices orders without offers (full price, and the customer is told) and pays without the boost (fallback 100 %), the front end drops the theme and the offer cards | Stop service-promo: the regular menu, ordering and payment keep working; logs `seasonal items hidden until it answers`, `priced without offers, service-promo unavailable`, `no event bean boost, service-promo unavailable`; back on its own within 30 s of a restart (`service-promo reachable again`) |
+| Graceful degradation | service-promo is optional: service-menu fails closed (holiday items hidden and refused while it cannot ask), service-order prices orders without offers (full price, and the customer is told) and pays without the boost (fallback 100 %), the front end drops the theme and the offer cards. In the spaces, reading needs no other service: with service-menu down a post can still go out without its drink card, and with service-user down posting pauses (fail closed: a frozen account could not be checked) while the feeds keep working | Stop service-promo: the regular menu, ordering and payment keep working; logs `seasonal items hidden until it answers`, `priced without offers, service-promo unavailable`, `no event bean boost, service-promo unavailable`; back on its own within 30 s of a restart (`service-promo reachable again`). Stop service-menu: a post with a drink gets "Post without the drink, or try again in a moment", words alone go out |
 | Retry with idempotency | Beans are credited at pickup with a best-effort Feign call; if service-user is down the pickup still succeeds and `RewardsRetryJob` credits the order later. service-user credits each order number once (unique key), so retries never double the beans. Advent gifts work the same way: service-user gives each door's gift once per customer (`advent:<event>:<day>:<user>`), so a lost answer is fixed by opening the door again. An offer's gift coupon is issued at pickup once per order (`offer:<orderNo>`) and retried by the same job | Stop service-user, hand over an order: log `beans not credited yet`; start it again: `Rewards retry job: credited 1 picked-up order(s)` |
 
 `scripts/demo.mjs` triggers each of these from the command line (see [Testing](#testing)).
@@ -160,7 +171,7 @@ The Spring versions are fixed by the course.
 ```bash
 docker compose up -d
 docker compose ps        # wait until mysql, redis and nacos are "healthy" (Nacos takes about a minute)
-nacos/publish.sh         # once: publishes nacos/*.yaml (service-order, service-assistant, service-promo) to Nacos Config
+nacos/publish.sh         # once: publishes nacos/*.yaml (service-order, -assistant, -promo, -community) to Nacos Config
 ```
 
 The MySQL schema and seed data in `db/init` are loaded when the volume is first created.
@@ -180,6 +191,7 @@ java -jar service-promo/target/service-promo-1.0-SNAPSHOT.jar
 java -jar service-menu/target/service-menu-1.0-SNAPSHOT.jar
 java -jar service-order/target/service-order-1.0-SNAPSHOT.jar
 java -jar service-assistant/target/service-assistant-1.0-SNAPSHOT.jar
+java -jar service-community/target/service-community-1.0-SNAPSHOT.jar
 java -jar api-gateway/target/api-gateway-1.0-SNAPSHOT.jar
 ```
 
@@ -227,6 +239,7 @@ development-only key, so the project runs out of the box; set a real secret anyw
 | 8091 | service-order |
 | 8101 | service-assistant |
 | 8111 | service-promo |
+| 8121 | service-community |
 | 3307 | MySQL (root / root, database `atlas_user`) |
 | 6379 | Redis |
 | 8848 (+ 9848, 9849 gRPC) | Nacos, console http://localhost:8848/nacos (auth disabled) |
@@ -422,6 +435,48 @@ with the app, inspired by what coffee chains do for the moments people order in:
   and an order placed then says so too (`offersUnavailable: true`), so the customer can cancel before
   paying.
 
+## Coffee spaces
+
+**service-community** gives people who like the same things a place to meet, in the spirit of language
+exchange apps but around coffee. Four spaces ship with the app:
+
+| Space | For | Its set | Suggested |
+|---|---|---|---|
+| **Study Club** 自习俱乐部 | students and remote workers | Study Session | Americano, Flat White, a pastry |
+| **Family & Little Ones** 亲子时光 | parents and carers | Family Table, Little Ones | Babyccino, kids' hot chocolate, steamer, egg tart |
+| **Latte Art & Home Brewing** 拉花与手冲 | people who pour at home | | Flat White, Cappuccino, Latte |
+| **Tea & Matcha** 茶与抹茶 | leaf lovers | | Matcha, Hojicha, Oolong, Jasmine |
+
+- **Each space ties back to ordering.** Its page shows the space's set (from service-promo; "Order the
+  set" fills the cart like the menu's offer cards) and its suggested drinks, and every post can carry a
+  **drink card**: an item with the options its author chose ("Matcha Latte, coconut milk, ¥33").
+  "Order this" opens the menu with the same item and options selected. A card is checked and priced by
+  service-menu when it is posted (an option the item does not offer is refused with 1010); the cart
+  always uses today's price.
+- **Members post, everyone reads.** Anyone can read and like; customers join a space to post and
+  comment (free, one click). Staff post anywhere with an "Atlas staff" badge. A frozen account cannot
+  post or comment (service-user is asked at the moment of posting, and if it cannot answer, posting
+  pauses instead of letting an unchecked account through).
+- **Simple rules, enforced by the server.** A post is up to 500 characters and may be just a drink card;
+  a comment up to 300. Links are refused (1020): the spaces are for coffee, and a drink card is the way
+  to share a product. Each customer can post 3 times and comment 6 times a minute: a **Sentinel
+  hot-parameter rule** counts per user id, so one person flooding a space is stopped (1021) while
+  everyone else posts normally. Both limits change live in Nacos.
+- **Counted once.** Likes, reports and memberships are rows with a unique key (one per customer and post
+  or space); the numbers are counted from those rows, so a double click or 10 parallel likes count once.
+- **Reports and moderation.** A customer can report a post (spam or selling, rude, off topic, other); from
+  then on they no longer see it. When 3 different customers have reported a post it is hidden until staff
+  look at it; its author still sees it, marked as hidden. Staff see a "Needs a look" list on the Spaces
+  page with the reasons, and either keep the post (it is not hidden by reports again) or hide it with a
+  note for the author. Staff can hide any post directly. Authors and staff can delete posts and comments.
+- **Configuration, again.** The spaces themselves (names and descriptions in both languages, colour, set,
+  suggested drinks) are `atlas.community.spaces.*` in service-community; `nacos/service-community.yaml`
+  switches a space off and on live (its posts come back with it) and sets the limits and the report
+  threshold.
+- **New posts without push.** A space's feed checks for new posts every 30 s and offers them at the top
+  ("New posts (2), show them") instead of moving what the customer is reading. Older posts load in pages
+  of 20.
+
 ## API
 
 Everything goes through the gateway at `http://localhost:9000/api`. Only login is public; every other
@@ -461,6 +516,18 @@ call needs `Authorization: Bearer <token>`. The gateway turns the token into `X-
 | POST | `/assistant/tickets/{no}/close` | owner, barista | Close a request |
 | GET | `/assistant/tickets/inbox`, `/inbox/count` | barista | Requests to answer, waiting ones first; how many wait |
 | POST | `/assistant/tickets/{no}/reply` | barista | Answer a request |
+| GET | `/community/spaces` | any | The spaces with members, posts, last post time and whether the caller joined |
+| GET | `/community/spaces/{key}` | any | One space (404 if unknown or switched off) |
+| POST | `/community/spaces/{key}/join`, `/leave` | customer | Join or leave (repeating is harmless) |
+| GET | `/community/spaces/{key}/posts?before=&limit=` | any | The feed, newest first, 20 a page; `nextBefore` for the next page |
+| POST | `/community/spaces/{key}/posts` | member, barista | `{text?, drink?: {drinkId, options}}` → the post with its priced drink card |
+| GET | `/community/posts/{id}` | any | One post (hidden posts only for their author and staff) |
+| POST | `/community/posts/{id}/like`, `/unlike` | any | → `{liked, likes}`; idempotent |
+| GET, POST | `/community/posts/{id}/comments` | any; members to write | Comments, oldest first; `{text}` adds one |
+| POST | `/community/posts/{id}/report` | customer | `{reason: SPAM, RUDE, OFF_TOPIC or OTHER}`; once per customer |
+| POST | `/community/posts/{id}/delete`, `/community/comments/{id}/delete` | author, barista | Delete |
+| GET | `/community/moderation` | barista | Hidden posts and reported posts waiting for a decision, with the reasons |
+| POST | `/community/posts/{id}/hide`, `/restore` | barista | Hide with an optional `{note}` for the author; keep visible |
 | GET | `/order/lb/port`, `/user/port`, `/order/port` | any | Load-balancing demo: which instance answered |
 
 Internal endpoints (wallet deduct/restore, coupon validate/use/restore, `/rewards/earn` and
@@ -496,6 +563,9 @@ real HTTP statuses.
 | 1016 | Not enough beans for this reward |
 | 1017 | No event is running |
 | 1018 | This door cannot be opened today (not yet, missed, or no such door) |
+| 1019 | Join this space to post and comment |
+| 1020 | This post cannot be published (it contains a link) |
+| 1021 | Posting too fast (per-customer limit) |
 
 ## Business rules and order lifecycle
 
@@ -524,6 +594,12 @@ real HTTP statuses.
 | BR-21 | Offers come off before the coupon; the coupon's minimum spend counts the amount after offers |
 | BR-22 | If offers cannot be checked, the order is placed at full price and the customer is told |
 | BR-23 | An offer's gift coupon is issued at pickup, to members only, once per order; an unconfirmed gift is retried |
+| BR-24 | Customers post and comment only in spaces they joined; frozen accounts cannot; staff post anywhere, marked as staff |
+| BR-25 | A post is not empty (a drink card alone is enough), at most 500 characters; a comment at most 300; no links |
+| BR-26 | A drink card must be orderable with its options when posted (checked and priced by service-menu); ordering it uses today's price |
+| BR-27 | Each customer posts at most 3 times and comments at most 6 times a minute (changeable live) |
+| BR-28 | One like and one report per customer and post; the numbers are counted from those, never stored |
+| BR-29 | Reports from 3 different customers hide a post until staff decide; a post staff kept is not hidden by reports again; a hidden post is seen only by its author and staff |
 
 ```mermaid
 stateDiagram-v2
@@ -553,7 +629,7 @@ The front end notices by polling (every 4 s while an order is at the bar).
 
 ## Testing
 
-**Unit tests, no infrastructure needed** (100 tests):
+**Unit tests, no infrastructure needed** (112 tests):
 
 - `StockConcurrencyTest` fires 20 parallel deductions at the 3 remaining Lattes and checks that exactly
   3 succeed and stock ends at 0. It also covers multi-cup orders, options sharing one stock, an order
@@ -594,14 +670,21 @@ The front end notices by polling (every 4 s while an order is at the bar).
   the tool loop: cards only for real items at the menu's price, the support offer, the round limit, and
   the fallback to rules when the model fails), `TicketServiceTest` (the full request conversation, the
   3-request limit, only own orders, other customers' requests look missing).
+- service-community (12 tests, `CommunityServiceTest` on H2 with the seed posts, service-user and
+  service-menu mocked): spaces from configuration and a space switched off; the feed in pages with the
+  seeded drink cards; joining needed to post and comment, staff anywhere; length, empty and link checks;
+  drink cards priced by the menu, 1010 passed on, menu down refuses the card but not the words; frozen
+  accounts and service-user down (nothing posted); the per-customer limit (the 4th post in a minute is
+  refused, another customer is not); 10 parallel likes by one customer count once; reports hide a post
+  at 3, the reporter stops seeing it, staff keep or hide it; deleting own posts and comments only.
 
 ```bash
-mvn -pl service-menu,service-order,service-assistant,service-user,service-promo -am test
+mvn -pl service-menu,service-order,service-assistant,service-user,service-promo,service-community -am test
 ```
 
 **End-to-end, against the running system:** `scripts/demo.mjs` (Node, no dependencies) drives the
 system through the gateway like the front end does. It never pays or uses coupons, and cancels the
-orders it creates, so the data stays as it was. (Refunds and the ready alert are shown in the browser.)
+orders it creates (and deletes the posts it writes), so the data stays as it was. (Refunds and the ready alert are shown in the browser.)
 
 ```bash
 node scripts/demo.mjs race      # 5 customers, 3 cups: 3 created, 2 sold out, stock 0 (AC-9)
@@ -610,6 +693,7 @@ node scripts/demo.mjs breaker   # with service-menu stopped: fallback, then circ
 node scripts/demo.mjs lb        # service-user port alternates between two instances
 node scripts/demo.mjs cache     # Redis key and "Cache miss" log: database first, then cache
 node scripts/demo.mjs store     # opening hours as currently configured in Nacos
+node scripts/demo.mjs spaces    # one customer posts 5 times: 3 published, 2 refused (per-customer limit), bob unaffected
 ```
 
 Set `ATLAS_API` to point it at another gateway.
@@ -670,6 +754,14 @@ to expect.
   through every proxy.
 - **The wait estimate is deliberately simple**: one barista, the same time for every item. Good enough to
   set expectations, and the time per item can be tuned live in Nacos.
+- **The spaces are a feed, not a chat.** No direct messages and no follower graph: posts live in a space,
+  which keeps moderation to one list and keeps strangers from messaging each other. Author names are
+  copied onto posts when they are written, so a feed needs no call to service-user per post.
+- **Moderation is deliberately small.** A link filter, a per-customer rate limit, reports with an
+  automatic hide threshold and a staff list. A real community would add word filters, appeals and an
+  audit trail of staff actions.
+- **Posts are in H2 like orders**, so a restart of service-community goes back to the seed posts.
+  For a real deployment the posts would move to MySQL; the code uses only portable SQL.
 - **Spring Boot 3.0.2** is required by the course; IDEs flag some of its dependencies as vulnerable.
 
 ## Troubleshooting
@@ -692,13 +784,14 @@ atlas-cloud/
 ├── pom.xml                  parent: module list and all versions
 ├── docker-compose.yml       MySQL, Redis, Nacos, Sentinel Dashboard
 ├── db/init/                 MySQL schema and seed data for service-user
-├── nacos/                   service-order.yaml, service-assistant.yaml, service-promo.yaml (Nacos Config) and publish.sh
+├── nacos/                   service-order, -assistant, -promo and -community .yaml (Nacos Config) and publish.sh
 ├── atlas-common/            shared library: Result, ResultCode, BizException, JwtUtil, DTOs
 ├── service-user/            login, users, wallet, coupons, Atlas Rewards (MySQL)
 ├── service-menu/            menu, options, prices, stock, Redis cache (H2)
 ├── service-order/           order flow, Feign clients + fallbacks, Sentinel rules, lifecycle, timeout job (H2)
 ├── service-assistant/       chat assistant (Qwen + rules), recommender, support requests (H2)
 ├── service-promo/           seasonal event calendar, advent doors, double-beans days, offers (H2)
+├── service-community/       coffee spaces: posts, drink cards, comments, likes, reports, moderation (H2)
 ├── api-gateway/             routes, JWT filter, CORS
 ├── atlas-web/               Vue 3 front end, English and 简体中文
 ├── scripts/demo.mjs         end-to-end demo and test driver

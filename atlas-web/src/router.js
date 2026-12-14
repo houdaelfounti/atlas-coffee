@@ -8,6 +8,9 @@ const routes = [
   { path: '/orders/:orderNo', component: () => import('./views/OrderDetailView.vue'), props: true },
   { path: '/rewards', component: () => import('./views/RewardsView.vue'), meta: { role: 'CUSTOMER' } },
   { path: '/event', component: () => import('./views/EventView.vue'), meta: { role: 'CUSTOMER' } },
+  // Coffee spaces: customers and staff (staff post with a badge and moderate).
+  { path: '/spaces', component: () => import('./views/SpacesView.vue') },
+  { path: '/spaces/:spaceKey', component: () => import('./views/SpaceView.vue'), props: true },
   { path: '/barista', component: () => import('./views/BaristaView.vue'), meta: { role: 'BARISTA' } },
   { path: '/support', component: () => import('./views/SupportView.vue'), meta: { role: 'BARISTA' } },
   { path: '/:pathMatch(.*)*', redirect: () => (session.token ? homeFor(session.user) : '/login') },

@@ -35,7 +35,10 @@ public enum ResultCode {
     NOT_A_MEMBER(1015, "Join Atlas Rewards first"),
     INSUFFICIENT_BEANS(1016, "Not enough beans for this reward"),
     EVENT_NOT_ACTIVE(1017, "No event is running right now"),
-    DOOR_NOT_OPEN(1018, "This door cannot be opened today");
+    DOOR_NOT_OPEN(1018, "This door cannot be opened today"),
+    NOT_IN_SPACE(1019, "Join this space to post and comment"),
+    CONTENT_REJECTED(1020, "This post cannot be published"),
+    POSTING_TOO_FAST(1021, "You are posting too fast, please wait a minute");
 
     private final int code;
     private final String message;

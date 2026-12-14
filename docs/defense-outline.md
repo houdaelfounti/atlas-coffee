@@ -22,15 +22,18 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
   each day's door) and double-beans days, all switched by dates in Nacos.
 - Offers and combos: Study Session, Family Table, Little Ones (a free Babyccino), Bring a Friend (a coupon
   for the next visit); applied automatically in the combination that saves the customer most.
+- Coffee spaces: Study Club, Family & Little Ones, Latte Art, Tea & Matcha. Each has its set, suggested
+  drinks and a members' feed where a post can carry a real drink card ("Order this" opens the same drink
+  with the same options). Reports, staff moderation, a per-customer posting limit.
 - The brief asked for more than CRUD: one request crosses services, checks rules, changes state and
   returns an aggregated object. Here that is `POST /order/place`.
-- By the numbers: 6 services + gateway + Vue front end, 23 business rules, 19 acceptance tests,
-  7 governance capabilities, 100 unit tests, about 11,500 lines of Java (tests included) and 5,000 of Vue,
+- By the numbers: 7 services + gateway + Vue front end, 29 business rules, 19 acceptance tests,
+  8 governance capabilities, 112 unit tests, about 11,500 lines of Java (tests included) and 5,000 of Vue,
   JavaScript and CSS.
 
 ### 3. Architecture and service split
 
-- Diagram: front end → gateway → user / menu / order / assistant / promo; Nacos, Sentinel, Redis, MySQL, H2, Qwen.
+- Diagram: front end → gateway → user / menu / order / assistant / promo / community; Nacos, Sentinel, Redis, MySQL, H2, Qwen.
 - Split by business capability and data ownership:
   - service-user owns accounts, wallets, coupons and Atlas Rewards (members, beans): beans and the
     coupons they turn into live in one database, so a redemption is one local transaction.
@@ -41,6 +44,9 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
   - service-promo owns the event calendar, the opened advent doors and the offers. Others ask it three
     small questions (which seasons are on, today's bean boost, what this cart's offers are) and work
     without it.
+  - service-community owns the spaces' posts, comments, likes and reports. It asks service-user whether
+    the author may post and service-menu what a shared drink costs; nobody depends on it, so a busy feed
+    can never slow ordering down.
 - Rules: no code dependencies between services, each owns its tables, only DTOs cross boundaries,
   calls by service name.
 
@@ -100,8 +106,8 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
 ### 8. Registry, configuration, load balancing
 
 - Nacos registry: services find each other by name.
-- Nacos Config: opening hours, the order rate limit, the prep time per item, the event calendar and
-  the offers (amounts, hours, on/off) change live. Demo: closing the store takes effect in about a second, with a log line, no restart;
+- Nacos Config: opening hours, the order rate limit, the prep time per item, the event calendar,
+  the offers (amounts, hours, on/off) and the spaces' posting limits change live. Demo: closing the store takes effect in about a second, with a log line, no restart;
   moving the Christmas dates switches the theme, the holiday menu and the doors.
 - LoadBalancer: two service-user instances, calls alternate between 8071 and 8072.
 
@@ -114,6 +120,9 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
 - Never on compensation calls: a restore must always be attempted.
 - The assistant: a flow rule on chat messages (the model costs money per call) and a circuit breaker
   on the model call. Fallback = the rule-based assistant, so the chat answers even with the model down.
+- Hot-parameter flow control in the spaces: `communityPost` 3 a minute and `communityComment` 6 a minute,
+  counted **per user id**. Demo: `node scripts/demo.mjs spaces`: alice's 4th and 5th posts are refused
+  (1021), bob right after still posts. A plain QPS rule could only throttle everybody at once.
 - Sentinel Dashboard shows passed and blocked QPS.
 - Graceful degradation without Sentinel: service-promo is optional. If it is down, service-menu hides
   the holiday items (fails closed), service-order pays without the boost, the front end drops the theme.
@@ -134,6 +143,9 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
   with reduced motion), banner, advent calendar page with door states.
 - Offer cards above the menu ("Add the set"), and a cart priced by the server as it changes: applied
   sets, "Add a pastry to get Study Session" hints, the gift promised at pickup.
+- Coffee spaces: a colour per space, the set and suggestions beside the feed, a composer with a drink
+  picker (recent orders and the space's drinks), likes, comments, report menu, staff "Needs a look" list;
+  new posts offered at the top instead of jumping the feed.
 - Talks only to the gateway; 401 → back to login, 429 → "store is busy" warning, 503 → clear error.
 - Polling: the customer sees the barista's progress without reloading, and a toast, chime, browser
   notification and blinking tab title when the order is ready.
@@ -143,14 +155,14 @@ Atlas Coffee (阿特拉斯咖啡): mobile coffee ordering on Spring Cloud Alibab
 - Acceptance tests: AC-1 to AC-18 verified; AC-19 (clean machine + README) by the README walkthrough.
 - Limitations:
   - No distributed transactions.
-  - In-memory H2 for menu, orders, support requests and advent doors, so single instances.
+  - In-memory H2 for menu, orders, support requests, advent doors and the spaces' posts, so single instances.
   - Sentinel rules edited in the dashboard are not persisted.
   - Polling instead of push; a one-barista wait estimate.
 - Next steps:
   - Seata or MQ with an outbox.
   - MySQL for every service.
   - `sentinel-datasource-nacos` for persistent rules.
-  - Coffee community spaces (service-community).
+  - Word filters, appeals and an audit log for moderation; push instead of polling for new posts.
   - An admin page for offers and events instead of YAML in Nacos.
 
 ## Questions to expect
@@ -300,3 +312,29 @@ back only if the refund won, and only once. `OrderLifecycleTest` races them 20 t
 **Why polling and not WebSocket or SSE?**
 Polling every 4 s while an order is at the bar is simple, works through the gateway and any proxy, and
 is enough for a cafe. Push (SSE through the gateway) would cut requests and delay; it is a next step.
+
+**Why is the community its own service?**
+It has its own data (posts, comments, likes, reports), its own load pattern (many reads, bursts of
+writes) and its own failure mode. Ordering never calls it, so a slow or broken feed cannot affect a
+purchase. It only borrows facts: whether an account may post (service-user) and what a drink costs
+(service-menu).
+
+**Why a hot-parameter rule and not the flow rule you already use?**
+A flow rule counts all requests to a resource: at 3 posts a second it would refuse an honest customer
+because someone else is busy. The hot-parameter rule counts per value of a parameter, here the user id,
+so the limit is per person. It lives in configuration and reloads from Nacos like the other rules.
+
+**How do you stop a like being counted twice?**
+A like is a row with a unique key (post, user). A second click, or ten parallel ones, hit the key and
+change nothing; the number shown is counted from the rows, never stored. Reports and memberships work the
+same way. The unit test fires 10 parallel likes from one customer and expects 1.
+
+**What if someone reports posts to silence a person?**
+One report only hides the post from the reporter. It takes 3 different customers to hide it for
+everyone, and only until staff look at it; a post staff kept is not hidden by reports again.
+
+**Why does posting stop when service-user is down, but reading does not?**
+Reading needs nothing from it (author names are copied onto posts when they are written). Posting needs
+to know the account is not frozen; without an answer the safe choice is to wait, like the seasonal menu
+that fails closed.
+

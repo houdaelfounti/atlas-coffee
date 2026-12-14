@@ -1,0 +1,120 @@
+server:
+  port: 8121
+
+spring:
+  application:
+    name: service-community
+  config:
+    # Nacos Config: service-community.yaml (group DEFAULT_GROUP) overrides the atlas.community.* defaults
+    # below without a restart (limits, auto-hide threshold, a space on or off). Published from
+    # nacos/service-community.yaml by nacos/publish.sh.
+    import: optional:nacos:service-community.yaml
+  datasource:
+    driver-class-name: org.h2.Driver
+    url: jdbc:h2:mem:atlas_community;MODE=MySQL;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE
+    username: sa
+    password:
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:schema.sql
+      data-locations: classpath:data.sql
+      encoding: UTF-8
+  cloud:
+    nacos:
+      discovery:
+        server-addr: localhost:8848
+        # 127.0.0.1 keeps service-to-service calls away from a macOS system proxy (see service-order).
+        ip: ${NACOS_DISCOVERY_IP:127.0.0.1}
+      config:
+        server-addr: localhost:8848
+    loadbalancer:
+      cache:
+        ttl: 5s
+    sentinel:
+      transport:
+        dashboard: localhost:8858
+        client-ip: ${SENTINEL_CLIENT_IP:}
+      eager: true
+    openfeign:
+      client:
+        config:
+          default:
+            connect-timeout: 2000
+            read-timeout: 5000
+
+feign:
+  sentinel:
+    enabled: true
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      id-type: auto
+
+atlas:
+  community:
+    # Sentinel hot-parameter rules, per customer: posts and comments one customer may write per minute.
+    posts-per-minute: 3
+    comments-per-minute: 6
+    # A post reported by this many different customers is hidden until staff look at it.
+    auto-hide-reports: 3
+    max-post-length: 500
+    max-comment-length: 300
+    page-size: 20
+    block-links: true
+    # The spaces. offers: service-promo offer codes shown as the space's combo; drinks: menu item ids.
+    spaces:
+      study:
+        sort: 1
+        name-en: Study Club
+        name-zh: 自习俱乐部
+        tagline-en: Quiet corners, long sessions, good coffee.
+        tagline-zh: 安静角落，长久专注，一杯好咖啡。
+        description-en: >-
+          For students and remote workers: share where you study and what keeps you going, and find a
+          study buddy. Study Session (a coffee and a pastry, ¥6 off) runs from noon.
+        description-zh: 学生和远程办公族的空间：分享你的学习角落和续命饮品，找个一起自习的伙伴。自习时光套餐（咖啡配烘焙立减¥6）中午12点开始。
+        color: "#3f6fa8"
+        offers: [STUDY]
+        drinks: [3, 2, 30, 22]
+      family:
+        sort: 2
+        name-en: Family & Little Ones
+        name-zh: 亲子时光
+        tagline-en: Coffee for you, something warm for them.
+        tagline-zh: 大人喝咖啡，小朋友也有暖暖的一杯。
+        description-en: >-
+          Parents and carers: tips for coffee runs with toddlers, kids' drinks they love, and family set
+          ideas. Every grown-up drink comes with a free Babyccino.
+        description-zh: 家长们的空间：带娃喝咖啡的小经验、孩子喜欢的饮品和家庭套餐灵感。每杯成人饮品都送一杯宝宝奇诺。
+        color: "#c0567a"
+        offers: [FAMILY, LITTLE_ONES]
+        drinks: [49, 50, 51, 48]
+      latte-art:
+        sort: 3
+        name-en: Latte Art & Home Brewing
+        name-zh: 拉花与手冲
+        tagline-en: Pour, practise, share.
+        tagline-zh: 倒奶、练习、分享。
+        description-en: >-
+          From your first wobbly heart to a clean rosetta: brewing tips, beans and milk talk with our
+          baristas.
+        description-zh: 从第一个歪歪扭扭的爱心到漂亮的叶子：和咖啡师一起聊冲煮技巧、咖啡豆和牛奶。
+        color: "#8b5a3c"
+        offers: []
+        drinks: [2, 4, 1, 30]
+      tea:
+        sort: 4
+        name-en: Tea & Matcha
+        name-zh: 茶与抹茶
+        tagline-en: For the leaf lovers.
+        tagline-zh: 爱茶人的角落。
+        description-en: >-
+          Matcha, hojicha, oolong and jasmine: share your favourite tea drinks and how you take them.
+        description-zh: 抹茶、焙茶、乌龙和茉莉：分享你最爱的茶饮和你的喝法。
+        color: "#4f7d3a"
+        offers: []
+        drinks: [7, 40, 41, 16, 18]

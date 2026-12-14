@@ -16,6 +16,7 @@
         <module>service-order</module>
         <module>service-assistant</module>
         <module>service-promo</module>
+        <module>service-community</module>
         <module>api-gateway</module>
     </modules>
 

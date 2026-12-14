@@ -1,0 +1,22 @@
+# Nacos Config for service-community (dataId service-community.yaml, group DEFAULT_GROUP).
+# Overrides atlas.community.* in service-community's application.yml; Publish applies within seconds,
+# no restart.
+# - posts-per-minute / comments-per-minute: Sentinel hot-parameter rules, counted per customer.
+#   service-community logs "Sentinel rules reloaded from Nacos Config: ...".
+# - auto-hide-reports: how many different customers must report a post before it is hidden.
+# - spaces.<key>.enabled: false switches a space off (its posts come back when it is switched on again);
+#   service-community logs "Spaces changed from Nacos Config: ...".
+atlas:
+  community:
+    posts-per-minute: 3
+    comments-per-minute: 6
+    auto-hide-reports: 3
+    spaces:
+      study:
+        enabled: true
+      family:
+        enabled: true
+      latte-art:
+        enabled: true
+      tea:
+        enabled: true

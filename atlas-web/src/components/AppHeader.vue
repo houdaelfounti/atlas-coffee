@@ -24,7 +24,7 @@ async function countRequests() {
   }
 }
 
-// On wide screens the account details sit in the bar. On tablets and phones (CSS, <= 860 px) they fold
+// On wide screens the account details sit in the bar. On narrower screens (CSS, <= 1080 px) they fold
 // into a menu behind the avatar button, so the bar stays one row of fixed height at every width.
 const menuOpen = ref(false)
 const accountEl = ref(null)
@@ -92,13 +92,15 @@ function logout() {
           <RouterLink to="/support">
             {{ t('nav.support') }}<span v-if="openRequests" class="nav-badge">{{ openRequests }}</span>
           </RouterLink>
+          <RouterLink to="/spaces">{{ t('nav.spaces') }}</RouterLink>
         </template>
         <template v-else>
           <RouterLink to="/menu">{{ t('nav.menu') }}</RouterLink>
           <RouterLink to="/orders">
             <span class="label-long">{{ t('nav.orders') }}</span><span class="label-short">{{ t('nav.ordersShort') }}</span>
           </RouterLink>
-          <RouterLink to="/rewards">{{ t('nav.rewards') }}</RouterLink>
+          <RouterLink to="/rewards" class="nav-rewards">{{ t('nav.rewards') }}</RouterLink>
+          <RouterLink to="/spaces">{{ t('nav.spaces') }}</RouterLink>
           <RouterLink v-if="showEvent" to="/event" class="nav-event" :title="eventLabel" :aria-label="eventLabel">
             <span class="nav-event-mark" aria-hidden="true">★</span><span class="nav-event-label">{{ eventLabel }}</span>
           </RouterLink>
@@ -131,6 +133,9 @@ function logout() {
             <span class="account-label">{{ t('nav.wallet') }}</span>
             <span class="wallet">{{ money(session.user.walletBalance) }}</span>
           </div>
+          <RouterLink v-if="!isBarista()" to="/rewards" class="account-rewards" @click="menuOpen = false">
+            <span class="account-label">{{ t('nav.rewards') }}</span><span aria-hidden="true">›</span>
+          </RouterLink>
           <div class="account-lang">
             <span class="account-label">{{ t('app.language') }}</span>
             <LanguageSwitch />

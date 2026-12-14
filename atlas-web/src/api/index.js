@@ -30,6 +30,24 @@ export const api = {
   // Offers and combos (service-promo): Study Session, Family Table, Little Ones, Bring a Friend.
   offers: () => http.get('/promo/offers'),
 
+  // Coffee spaces (service-community): feeds, posts with drink cards, comments, likes, reports, moderation.
+  spaces: () => http.get('/community/spaces'),
+  space: (key) => http.get(`/community/spaces/${key}`),
+  joinSpace: (key) => http.post(`/community/spaces/${key}/join`),
+  leaveSpace: (key) => http.post(`/community/spaces/${key}/leave`),
+  feed: (key, before) => http.get(`/community/spaces/${key}/posts`, { params: { before } }),
+  publishPost: (key, text, drink) => http.post(`/community/spaces/${key}/posts`, { text, drink }),
+  deletePost: (id) => http.post(`/community/posts/${id}/delete`),
+  likePost: (id) => http.post(`/community/posts/${id}/like`),
+  unlikePost: (id) => http.post(`/community/posts/${id}/unlike`),
+  reportPost: (id, reason) => http.post(`/community/posts/${id}/report`, { reason }),
+  comments: (id) => http.get(`/community/posts/${id}/comments`),
+  addComment: (id, text) => http.post(`/community/posts/${id}/comments`, { text }),
+  deleteComment: (id) => http.post(`/community/comments/${id}/delete`),
+  moderation: () => http.get('/community/moderation'),
+  hidePost: (id, note) => http.post(`/community/posts/${id}/hide`, { note }),
+  restorePost: (id) => http.post(`/community/posts/${id}/restore`),
+
   // Assistant (service-assistant). A chat answer may take a few model round trips: longer timeout.
   assistantInfo: () => http.get('/assistant/info'),
   chat: (message, history, lang) => http.post('/assistant/chat', { message, history, lang }, { timeout: 60000 }),

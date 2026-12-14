@@ -15,8 +15,9 @@ Do this about 15 minutes before, then do one dry run and reset again.
    record before Dec 14, set `start` to a few days before today (door N opens on start + N − 1) and add
    today's date to `double-beans`, then Publish. service-promo logs `Events changed from Nacos Config`.
 3. **Fresh start of the services**, so the in-memory menu has 3 Lattes and no old orders:
-   service-user (8071), a **second service-user on 8072**, service-promo, service-menu, service-order, api-gateway.
-   (service-promo keeps opened doors in memory, so restarting it closes them again.)
+   service-user (8071), a **second service-user on 8072**, service-promo, service-menu, service-order,
+   service-community, api-gateway. (service-promo keeps opened doors in memory, so restarting it closes
+   them again; service-community goes back to its seed posts.)
    Start service-order **without** any `--atlas.store.*` arguments, or the Nacos change in scene 8 does nothing.
 4. **Reset the shared data:**
    ```bash
@@ -50,6 +51,7 @@ Do this about 15 minutes before, then do one dry run and reset again.
 | 3c | 4:30 | Atlas Rewards | Cross-service credit at pickup, idempotent ledger |
 | 3d | — | Christmas event (swap with 3c, or show both if time allows) | 6th service, live calendar in Nacos, fail-closed menu |
 | 3e | — | Offers and combos (30 s; can replace 3d) | Pricing across services, best combination, full-price fallback |
+| 3f | — | Coffee spaces (40 s; can replace 3d or 3e) | 7th service, per-customer hot-parameter limit, reports and moderation |
 | 4 | 5:00 | Gateway security | JWT, hidden internal endpoints |
 | 5 | 5:20 | Load balancing | LoadBalancer + Feign |
 | 6 | 5:40 | Concurrency | Atomic stock |
@@ -216,6 +218,36 @@ and when (Study Session from 12:00).
 Optional, in scene 10: in `service-promo.yaml` set `atlas.promo.offers.study.amount-off: 8.00` and
 Publish; the next cart shows −¥8.00 (log `Offers changed from Nacos Config`).
 
+### 3f. Coffee spaces (40 s)
+
+Window A (alice). Header **Spaces**: four spaces, alice is in Family & Little Ones and Tea & Matcha.
+
+1. Open **Study Club**: the space's colour, its set (Study Session) and suggested drinks. alice is not a
+   member, so the composer says "Join this space to post". Click **Join this space** (welcome toast).
+2. **Share a drink** > pick the Americano, write "Finals fuel" and **Post**: the post shows the drink card
+   with its price from the menu. On bob's Americano card (Large) click **Order this**: the menu opens the
+   Americano with **Large** already chosen.
+3. Back in the space, like a post and open its comments; write one.
+4. In window B (barista): **Spaces** shows "Needs a look". In window A, open the post menu (⋯) on a
+   post and **Report** > Spam: it disappears for alice and appears in the barista's list with the
+   reason; the barista clicks **Keep visible** (or Hide, with a note for the author).
+5. Governance: in the terminal,
+   ```bash
+   node scripts/demo.mjs spaces
+   ```
+   alice posts 5 times in a row: 3 published, 2 refused ("You can post 3 times a minute"), and bob,
+   right after, still posts. The service-community log shows `communityPost blocked for user 1 by
+   Sentinel hot-parameter rule`. The script deletes its posts again.
+
+> Say: "Spaces are a seventh service. Every post can carry a real drink, checked and priced by the menu
+> service, so a post leads straight to an order. The rate limit is a Sentinel hot-parameter rule counted
+> per customer: one person flooding a space is stopped, nobody else is slowed down. Likes and reports are
+> unique rows, so a double click counts once, and three reports hide a post until staff decide."
+
+Optional, in scene 10: in `service-community.yaml` set `atlas.community.posts-per-minute: 1` and
+Publish: the log shows `Sentinel rules reloaded from Nacos Config: communityPost <= 1 per customer per
+minute`; the second post in a minute is refused ("You can post once a minute").
+
 ### 4. Gateway security (20 s)
 
 ```bash
@@ -310,7 +342,8 @@ counts the last 10 seconds, and the successful burst orders would keep the error
 ### 11. Wrap-up (20 s)
 
 > Say: "We saw the registry, the gateway, load balancing, flow control, circuit breaking with
-> fallbacks, caching and live configuration, around a real order flow with 23 business rules.
+> fallbacks, caching and live configuration, around a real order flow, across seven services and
+> 29 business rules.
 > The main limitation is that there is no distributed transaction manager; in production this would be
 > Seata or a message queue."
 
@@ -321,8 +354,8 @@ docker exec -i atlas-mysql mysql -uroot -proot atlas_user < db/init/03-atlas-use
 docker exec atlas-redis redis-cli flushall
 ```
 
-Restart service-menu, service-order and service-promo for a fresh menu, an empty order list and closed
-doors. Check the hours in Nacos, and run `nacos/publish.sh` to put `service-promo.yaml` back to the dates
+Restart service-menu, service-order, service-promo and service-community for a fresh menu, an empty
+order list, closed doors and the seed posts. Check the hours in Nacos, and run `nacos/publish.sh` to put `service-promo.yaml` back to the dates
 in git if you moved them.
 
 ## If something goes wrong
