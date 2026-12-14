@@ -519,9 +519,12 @@ function showCart() {
         <RouterLink v-else to="/rewards">{{ t('cart.joinToEarn', { beans: earnPreview }) }}</RouterLink>
       </p>
 
-      <button class="btn btn-primary btn-block" :disabled="!cart.lines.length || placing || storeClosed" @click="placeOrder">
-        {{ placing ? t('cart.placing') : storeClosed ? t('cart.storeClosed') : t('cart.place', { total: money(estimatedTotal) }) }}
-      </button>
+      <!-- Stays at the bottom of the panel while the rest of the cart scrolls (desktop). -->
+      <div class="cart-place">
+        <button class="btn btn-primary btn-block" :disabled="!cart.lines.length || placing || storeClosed" @click="placeOrder">
+          {{ placing ? t('cart.placing') : storeClosed ? t('cart.storeClosed') : t('cart.place', { total: money(estimatedTotal) }) }}
+        </button>
+      </div>
     </aside>
 
     <Transition name="cart-bar">

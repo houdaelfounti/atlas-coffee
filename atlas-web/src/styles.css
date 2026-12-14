@@ -156,11 +156,18 @@ input:focus, select:focus, .btn:focus-visible, .chip:focus-visible { outline: 2p
 .product-add { margin-left: auto; position: relative; }
 .in-cart { position: absolute; top: -8px; right: -8px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 0.7rem; display: grid; place-items: center; }
 
-.cart { padding: 20px; position: sticky; top: calc(var(--topbar-h) + 20px); display: grid; gap: 14px; }
+.cart { padding: 20px 20px 0; position: sticky; top: calc(var(--topbar-h) + 20px); display: grid; gap: 14px; }
+/* Desktop: the panel never grows past the window. A long cart scrolls inside it, and the Place order button
+   stays pinned at its bottom, so it can be reached without scrolling the whole menu. The panel ends above the
+   Ask Atlas launcher (bottom right). */
+.cart { max-height: calc(100vh - var(--topbar-h) - 100px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.cart-place { position: sticky; bottom: 0; margin: 0 -20px; padding: 10px 20px 20px; background: var(--surface); }
+.cart-place::before { content: ''; position: absolute; left: 0; right: 0; bottom: 100%; height: 18px; pointer-events: none;
+  background: linear-gradient(rgba(255, 255, 255, 0), var(--surface)); }
 .cart p { margin: 0; }
 .cart-head { display: flex; justify-content: space-between; align-items: baseline; }
 .link-btn { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 0.85rem; padding: 0; text-decoration: underline; }
-.cart-lines { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; max-height: 46vh; overflow-y: auto; }
+.cart-lines { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
 .cart-lines li { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .cart-line-text { min-width: 0; }
 .stepper { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 999px; flex: none; }
@@ -413,8 +420,8 @@ input:focus, select:focus, .btn:focus-visible, .chip:focus-visible { outline: 2p
 
 /* ---------------------------------------------------------------- background and motion
    The page sits on a soft vertical gradient (:root) with two fixed layers behind everything: warm colour
-   blobs that drift very slowly, and a faint coffee-bean pattern. Neither takes clicks. */
-body::before, body::after { content: ''; position: fixed; pointer-events: none; z-index: -1; }
+   blobs that drift very slowly, and the floating coffee beans (BeanField.vue). Neither takes clicks. */
+body::before { content: ''; position: fixed; pointer-events: none; z-index: -1; }
 body::before {
   inset: -12vmax;
   background:
@@ -423,13 +430,6 @@ body::before {
     radial-gradient(40vmax 40vmax at 80% 98%, rgba(79, 138, 107, 0.12), transparent 70%),
     radial-gradient(30vmax 30vmax at 2% 90%, rgba(229, 103, 127, 0.09), transparent 70%);
   animation: drift 42s ease-in-out infinite alternate;
-}
-body::after {
-  inset: 0;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140' viewBox='0 0 140 140'%3E%3Cg fill='none' stroke='%236f4428' stroke-width='1.6' stroke-linecap='round' opacity='.07'%3E%3Cg transform='rotate(-30 32 34)'%3E%3Cellipse cx='32' cy='34' rx='9' ry='13'/%3E%3Cpath d='M32 21 q-5 13 0 26'/%3E%3C/g%3E%3Cg transform='rotate(38 102 100)'%3E%3Cellipse cx='102' cy='100' rx='8' ry='12'/%3E%3Cpath d='M102 88 q5 12 0 24'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E");
-  background-size: 140px 140px;
-  -webkit-mask-image: linear-gradient(180deg, #000 0%, rgba(0, 0, 0, 0.35) 60%, #000 100%);
-  mask-image: linear-gradient(180deg, #000 0%, rgba(0, 0, 0, 0.35) 60%, #000 100%);
 }
 [data-event='christmas'] body::before {
   background:
@@ -442,6 +442,30 @@ body::after {
   0% { transform: translate3d(0, 0, 0) scale(1); }
   50% { transform: translate3d(2vmax, -1.5vmax, 0) scale(1.05); }
   100% { transform: translate3d(-2vmax, 1vmax, 0) scale(1.02); }
+}
+
+/* Coffee beans (BeanField.vue): three depths, each bean drifting (translate) and rocking (rotate around an
+   off-centre point) on its own two clocks, so the motion never repeats in step. The layers lean away from
+   the mouse (--px, --py from -1 to 1), near beans the most. Only transform properties and opacity animate. */
+.bean-field { position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; contain: strict; }
+.bean-layer { position: absolute; inset: 0; --shift: 0px;
+  transform: translate3d(calc(var(--px, 0) * var(--shift)), calc(var(--py, 0) * var(--shift)), 0);
+  transition: transform 1.8s cubic-bezier(0.2, 0.7, 0.2, 1); }
+.bean-far { --shift: 6px; opacity: 0.16; }
+.bean-mid { --shift: 12px; opacity: 0.21; }
+.bean-near { --shift: 22px; opacity: 0.26; }
+.bean { position: absolute;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 28'%3E%3Cellipse cx='10' cy='14' rx='9' ry='13' fill='%236f4428'/%3E%3Cpath d='M10 3.5 c-4.05 6.3 4.05 14.7 0 21' fill='none' stroke='%23f7f1e9' stroke-width='1.7' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat;
+  rotate: var(--r); transform-origin: var(--ox) var(--oy);
+  animation: bean-in 1.4s ease-out var(--in) both,
+    bean-drift var(--t1) ease-in-out var(--d1) infinite alternate,
+    bean-rock var(--t2) ease-in-out var(--d2) infinite alternate; }
+@keyframes bean-in { from { opacity: 0; } }
+@keyframes bean-drift { from { translate: 0 0; } to { translate: var(--dx) var(--dy); } }
+@keyframes bean-rock { from { rotate: var(--r); } to { rotate: calc(var(--r) + var(--dr)); } }
+@media (prefers-reduced-motion: reduce) {
+  .bean { animation: none; }
+  .bean-layer { transform: none; transition: none; }
 }
 
 /* Page changes: a short fade and rise (App.vue). */
@@ -623,6 +647,8 @@ body::after {
   .category-rail button { flex: none; border-left: 0; border-radius: 999px; padding: 6px 14px; white-space: nowrap; }
   .category-rail button.active { box-shadow: none; background: var(--brand); color: var(--brand-ink); }
   .category { scroll-margin-top: calc(var(--topbar-h) + 64px); }
+  /* The category rail now sits across the top (about 51 px): keep the cart below it. */
+  .cart { top: calc(var(--topbar-h) + 67px); max-height: calc(100vh - var(--topbar-h) - 147px); }
 }
 @media (max-width: 1080px) {
   .topbar-inner { gap: 16px; }
@@ -641,7 +667,10 @@ body::after {
 @media (max-width: 860px) {
   .topbar-inner { gap: 12px; }
   .menu-page { grid-template-columns: 1fr; }
-  .cart { position: static; scroll-margin-top: calc(var(--topbar-h) + 14px); }
+  .cart { position: static; scroll-margin-top: calc(var(--topbar-h) + 14px); max-height: none; overflow: visible; padding-bottom: 20px; }
+  .cart-place { position: static; margin: 0; padding: 0; background: none; }
+  .cart-place::before { display: none; }
+  .cart-lines { max-height: 46vh; overflow-y: auto; }
   .cart-bar { display: flex; position: fixed; left: 12px; right: 12px; bottom: 12px; z-index: 20; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px 10px 18px; border-radius: 999px; background: var(--ink); color: #fff; box-shadow: 0 8px 24px rgba(43, 33, 27, 0.3); }
   .menu-page { padding-bottom: 64px; }
   .toasts { bottom: 140px; }

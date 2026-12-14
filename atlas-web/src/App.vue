@@ -9,6 +9,7 @@ import { resetForUser, startTicketPolling, stopTicketPolling } from './assistant
 import { resetRewards } from './rewards'
 import { season, startEvents, stopEvents } from './events'
 import SeasonalDecor from './components/SeasonalDecor.vue'
+import BeanField from './components/BeanField.vue'
 
 const customer = computed(() => !!(session.token && session.user && !isBarista()))
 
@@ -30,6 +31,7 @@ watchEffect(() => {
 </script>
 
 <template>
+  <BeanField />
   <AppHeader v-if="session.token" />
   <main class="page">
     <!-- A short fade-and-rise between pages; keyed by path, so ?drink= links on the menu do not re-render it. -->
